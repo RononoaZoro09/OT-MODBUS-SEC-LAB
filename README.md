@@ -35,7 +35,7 @@ No zone can talk to another unless a conduit allows it. Everything else is denie
 
 ## Lab topology
 
-The diagram shows the zones, what runs in each, the transport between them, and where an attacker sits.
+The diagram shows the zones, what runs in each, the transport between them, the gateway firewall, and where an attacker sits.
 
 ```mermaid
 flowchart TB
@@ -45,6 +45,9 @@ flowchart TB
 
     %% Attacker
     A[("Attacker<br/>client container<br/>10.30.0.50")]:::attacker
+
+    %% Gateway / firewall
+    GW[("Zone Gateway<br/>Firewall<br/>10.x.0.254")]:::gateway
 
     %% Z2 SCADA
     subgraph Z2["Z2 SCADA 10.30.x"]
@@ -74,17 +77,21 @@ flowchart TB
     OP -.->|HTTPS 8443<br/>requests changes| HMI
     EN -.->|HTTPS 8443<br/>approves / revokes| HMI
 
-    %% Transport
-    A -.->|HTTPS 8443<br/>browser to HMI| HMI
-    HMI -->|mTLS Modbus 1502<br/>FC03 reads only| PLC1
-    HMI -->|mTLS Modbus 1502<br/>FC03 reads only| PLC2
-    A -.->|mTLS Modbus 1502<br/>direct to PLCs| PLC1
-    A -.->|mTLS Modbus 1502<br/>direct to SIS| SIS
-    A -.->|mTLS Modbus 1502<br/>direct to RTUs| RTU1
+    %% Transport through gateway
+    A -.->|HTTPS 8443| GW
+    GW -.->|mTLS Modbus 1502<br/>C1: Z2↔Z3| HMI
+    GW -.->|mTLS Modbus 1502<br/>C1: Z2↔Z3| PLC1
+    GW -.->|mTLS Modbus 1502<br/>C1: Z2↔Z3| PLC2
+    GW -.->|mTLS Modbus 1502<br/>C2: Z5→Z2| RTU1
+    GW -.->|mTLS Modbus 1502<br/>C7: Z4→Z2| SIS
+    GW -.->|default deny| A
+    GW -.->|default deny| PLC3
+    GW -.->|default deny| PLC4
+    GW -.->|default deny| RTU6
 
     classDef attacker fill:#ffdddd,stroke:#c96b5c,stroke-width:2px;
     classDef person fill:#e4eee8,stroke:#24706b,stroke-width:1px;
-    classDef safe fill:#e4eee8,stroke:#24706b,stroke-width:1px;
+    classDef gateway fill:#fff4e6,stroke:#b8860b,stroke-width:2px;
     classDef zone fill:#fcfcf8,stroke:#9ba9a0,stroke-width:1px;
     class Z2,Z3,Z4,Z5 zone;
     class SIS,RTU1,RTU6 safe;
@@ -94,23 +101,33 @@ flowchart TB
 
 | Component | Container IP | Zone | Role |
 |-----------|-------------|------|------|
+| Gateway / firewall | 10.x.0.254 | All | Default-deny zone firewall, iptables |
 | Attacker / client | 10.30.0.50 | Z2 | Test client that plays the attacker |
 | HMI console | 10.30.0.20 | Z2 | HTTPS operator and engineer console (port 8443) |
 | PLC-01..04 | 10.40.0.11-14 | Z3 | Process control PLCs (mTLS Modbus port 1502) |
 | SIS-01 | 10.50.0.31 | Z4 | Safety system — read-only telemetry |
 | RTU-01..06 | 10.60.0.21-26 | Z5 | Wellhead RTUs — read-only telemetry |
 
+### Network segmentation
+
+Each zone runs on its own Docker bridge network. The gateway container is attached to all four zones and enforces default-deny inter-zone traffic with `iptables`. Only named conduits are allowed:
+
+| Conduit | From | To | Protocol/Port | Direction |
+|---------|------|-----|---------------|-----------|
+| C1 | Z2 | Z3 | HTTPS 8443, Modbus 1502 | Bidirectional |
+| C2 | Z5 | Z2 | Modbus 1502 | Bidirectional (RTU telemetry) |
+| C7 | Z4 | Z2 | Modbus 1502 | Bidirectional (SIS status) |
+
+All other inter-zone traffic is dropped at the gateway. Within a zone, containers can reach each other directly, but the Modbus policy (mTLS workload identity + point policy) still applies.
+
 ### Transport layers
 
 | Layer | Protocol | Port | What it protects |
 |-------|----------|------|------------------|
 | Browser to HMI | HTTPS | 8443 | Sign-in, CSRF tokens, secure cookies, change requests |
+| Zone to zone | TCP via gateway | 8443, 1502 | Default-deny firewall, only named conduits |
 | HMI to PLCs | mTLS | 1502 | Workload identity + Modbus point policy |
 | Attacker to PLCs/RTUs/SIS | mTLS | 1502 | Same workload identity + point policy — no bypass |
-
-### What an attacker can and cannot do
-
-The attacker container starts in Z2 with reachability to all other containers. Every Modbus connection must pass the same mTLS, workload identity, and point-policy checks as any legitimate client.
 
 | Attacker tries | Result | Why |
 |----------------|--------|-----|

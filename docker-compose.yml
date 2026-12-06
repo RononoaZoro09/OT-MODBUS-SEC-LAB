@@ -20,15 +20,38 @@ services:
       - OT_RTU_06_IP=10.60.0.26
       - OT_SIS_01_IP=10.50.0.31
       - OT_WEB_HOST=10.30.0.20
+    networks:
+      z2-net:
+        ipv4_address: 10.30.0.10
+
+  gateway:
+    build: .
+    command: sh -c "sh /app/firewall.sh && tail -f /dev/null"
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN
+    networks:
+      z2-net:
+        ipv4_address: 10.30.0.254
+      z3-net:
+        ipv4_address: 10.40.0.254
+      z4-net:
+        ipv4_address: 10.50.0.254
+      z5-net:
+        ipv4_address: 10.60.0.254
 
   plc-01:
     build: .
-    command: python src/ot_server.py PLC-01 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.40.0.254 && ip route add 10.50.0.0/24 via 10.40.0.254 && ip route add 10.60.0.0/24 via 10.40.0.254 && python src/ot_server.py PLC-01 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z3-net:
         ipv4_address: 10.40.0.11
     environment:
       - OT_PLC_01_IP=10.40.0.11
@@ -38,12 +61,16 @@ services:
 
   plc-02:
     build: .
-    command: python src/ot_server.py PLC-02 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.40.0.254 && ip route add 10.50.0.0/24 via 10.40.0.254 && ip route add 10.60.0.0/24 via 10.40.0.254 && python src/ot_server.py PLC-02 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z3-net:
         ipv4_address: 10.40.0.12
     environment:
       - OT_PLC_02_IP=10.40.0.12
@@ -53,12 +80,16 @@ services:
 
   plc-03:
     build: .
-    command: python src/ot_server.py PLC-03 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.40.0.254 && ip route add 10.50.0.0/24 via 10.40.0.254 && ip route add 10.60.0.0/24 via 10.40.0.254 && python src/ot_server.py PLC-03 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z3-net:
         ipv4_address: 10.40.0.13
     environment:
       - OT_PLC_03_IP=10.40.0.13
@@ -68,12 +99,16 @@ services:
 
   plc-04:
     build: .
-    command: python src/ot_server.py PLC-04 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.40.0.254 && ip route add 10.50.0.0/24 via 10.40.0.254 && ip route add 10.60.0.0/24 via 10.40.0.254 && python src/ot_server.py PLC-04 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z3-net:
         ipv4_address: 10.40.0.14
     environment:
       - OT_PLC_04_IP=10.40.0.14
@@ -83,12 +118,16 @@ services:
 
   rtu-01:
     build: .
-    command: python src/ot_server.py RTU-01 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.60.0.254 && ip route add 10.40.0.0/24 via 10.60.0.254 && ip route add 10.50.0.0/24 via 10.60.0.254 && python src/ot_server.py RTU-01 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z5-net:
         ipv4_address: 10.60.0.21
     environment:
       - OT_RTU_01_IP=10.60.0.21
@@ -98,12 +137,16 @@ services:
 
   rtu-02:
     build: .
-    command: python src/ot_server.py RTU-02 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.60.0.254 && ip route add 10.40.0.0/24 via 10.60.0.254 && ip route add 10.50.0.0/24 via 10.60.0.254 && python src/ot_server.py RTU-02 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z5-net:
         ipv4_address: 10.60.0.22
     environment:
       - OT_RTU_02_IP=10.60.0.22
@@ -113,12 +156,16 @@ services:
 
   rtu-03:
     build: .
-    command: python src/ot_server.py RTU-03 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.60.0.254 && ip route add 10.40.0.0/24 via 10.60.0.254 && ip route add 10.50.0.0/24 via 10.60.0.254 && python src/ot_server.py RTU-03 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z5-net:
         ipv4_address: 10.60.0.23
     environment:
       - OT_RTU_03_IP=10.60.0.23
@@ -128,12 +175,16 @@ services:
 
   rtu-04:
     build: .
-    command: python src/ot_server.py RTU-04 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.60.0.254 && ip route add 10.40.0.0/24 via 10.60.0.254 && ip route add 10.50.0.0/24 via 10.60.0.254 && python src/ot_server.py RTU-04 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z5-net:
         ipv4_address: 10.60.0.24
     environment:
       - OT_RTU_04_IP=10.60.0.24
@@ -143,12 +194,16 @@ services:
 
   rtu-05:
     build: .
-    command: python src/ot_server.py RTU-05 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.60.0.254 && ip route add 10.40.0.0/24 via 10.60.0.254 && ip route add 10.50.0.0/24 via 10.60.0.254 && python src/ot_server.py RTU-05 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z5-net:
         ipv4_address: 10.60.0.25
     environment:
       - OT_RTU_05_IP=10.60.0.25
@@ -158,12 +213,16 @@ services:
 
   rtu-06:
     build: .
-    command: python src/ot_server.py RTU-06 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.60.0.254 && ip route add 10.40.0.0/24 via 10.60.0.254 && ip route add 10.50.0.0/24 via 10.60.0.254 && python src/ot_server.py RTU-06 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z5-net:
         ipv4_address: 10.60.0.26
     environment:
       - OT_RTU_06_IP=10.60.0.26
@@ -173,12 +232,16 @@ services:
 
   sis-01:
     build: .
-    command: python src/ot_server.py SIS-01 --static
+    command: sh -c "ip route add 10.30.0.0/24 via 10.50.0.254 && ip route add 10.40.0.0/24 via 10.50.0.254 && ip route add 10.60.0.0/24 via 10.50.0.254 && python src/ot_server.py SIS-01 --static"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z4-net:
         ipv4_address: 10.50.0.31
     environment:
       - OT_SIS_01_IP=10.50.0.31
@@ -188,12 +251,16 @@ services:
 
   hmi:
     build: .
-    command: python src/hmi.py
+    command: sh -c "ip route add 10.40.0.0/24 via 10.30.0.254 && ip route add 10.50.0.0/24 via 10.30.0.254 && ip route add 10.60.0.0/24 via 10.30.0.254 && python src/hmi.py"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z2-net:
         ipv4_address: 10.30.0.20
     environment:
       - OT_WEB_HOST=10.30.0.20
@@ -222,11 +289,16 @@ services:
   client:
     build: .
     image: ot-lab-client
+    command: sh -c "ip route add 10.40.0.0/24 via 10.30.0.254 && ip route add 10.50.0.0/24 via 10.30.0.254 && ip route add 10.60.0.0/24 via 10.30.0.254 && tail -f /dev/null"
+    cap_add:
+      - NET_ADMIN
     depends_on:
       init:
         condition: service_completed_successfully
+      gateway:
+        condition: service_started
     networks:
-      ot-lab:
+      z2-net:
         ipv4_address: 10.30.0.50
     environment:
       - OT_ENFORCE_SOURCE_IP=false
@@ -251,11 +323,26 @@ services:
     stdin_open: true
 
 networks:
-  ot-lab:
+  z2-net:
     driver: bridge
     ipam:
       config:
-        - subnet: 10.0.0.0/8
+        - subnet: 10.30.0.0/24
+  z3-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.40.0.0/24
+  z4-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.50.0.0/24
+  z5-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.60.0.0/24
 
 volumes:
   ot-lab:
