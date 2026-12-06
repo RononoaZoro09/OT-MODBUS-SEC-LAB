@@ -27,8 +27,10 @@ def initialize(root):
         os.chmod(root, 0o700)
         server_ips = {name: cfg["ip"] for name, cfg in ASSETS.items()}
         init_pki(root, {**server_ips, "HMI-WEB": WEB_HOST}, WORKLOADS)
-        with (root / SESSION_KEY).open("xb") as key:
-            key.write(secrets.token_bytes(32))
+        key_path = root / SESSION_KEY
+        if not key_path.exists():
+            with key_path.open("xb") as key:
+                key.write(secrets.token_bytes(32))
         return State.initialize(root)
     finally:
         os.umask(old_mask)

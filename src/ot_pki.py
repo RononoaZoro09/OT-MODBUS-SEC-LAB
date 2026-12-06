@@ -133,7 +133,11 @@ def _enroll(pki, signing, server_ips):
 
 
 def init_pki(root, server_ips, workload_names):
-    """Enroll loopback server and workload leaves in an existing private root."""
+    """Enroll loopback server and workload leaves in an existing private root.
+
+    Idempotent: if PKI already exists, loads and returns the existing identity
+    registry instead of re-enrolling.
+    """
     root = Path(root)
     verify_runtime_dir(root)
     if not isinstance(server_ips, dict) or "HMI-WEB" not in server_ips:
@@ -161,7 +165,7 @@ def init_pki(root, server_ips, workload_names):
 
     pki = root / "pki"
     if os.path.lexists(pki):
-        raise FileExistsError(f"Lab PKI already exists: {pki}")
+        return load_identities(root)
 
     # Publish only completed enrollment, after removing the signing material.
     with tempfile.TemporaryDirectory(dir=root, prefix=".pki-") as work:
@@ -172,8 +176,9 @@ def init_pki(root, server_ips, workload_names):
         for path in staged.iterdir():
             path.chmod(0o600)
         if os.path.lexists(pki):
-            raise FileExistsError(f"Lab PKI already exists: {pki}")
+            return load_identities(root)
         staged.rename(pki)
+        return load_identities(root)
 
 
 def _load_ca(context, pki, filename):
