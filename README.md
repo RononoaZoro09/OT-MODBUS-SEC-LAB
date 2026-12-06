@@ -1,8 +1,6 @@
 # Secure Modbus Lab
 
-This lab simulates an oil and gas production facility's control network. It shows how secure remote access to industrial equipment should work. It does not connect to a real plant.
-
-Everything runs in containers on your computer. The PLCs, RTUs, safety system, and HMI are all simulated. Nothing here talks to a real pipeline, wellhead, or factory.
+This lab simulates an oil and gas production facility's control network. It shows how secure remote access to industrial equipment should work. Everything runs in containers on your computer. The PLCs, RTUs, safety system, and HMI are all simulated. Nothing here talks to a real pipline, wellhead, or factory.
 
 ## What is inside
 
