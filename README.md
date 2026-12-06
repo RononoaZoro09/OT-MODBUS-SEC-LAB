@@ -101,11 +101,12 @@ docker compose exec -T client python src/ot_client.py --as hmi --asset SIS-01 --
 There are two test suites. The **pentest tests** are the most important — they play the attacker and try to break every control:
 
 ```bash
-# From your host (Python 3.11+):
+# Human-readable summary:
+python3 run_tests.py
+
+# Or raw unittest output:
 python3 -m unittest discover -s tests -v
 ```
-
-> Run tests on your host, not inside the running containers — the containers already own those IPs and ports, so the test servers can't bind to them.
 
 | Suite | File | What it proves |
 |-------|------|----------------|
@@ -113,6 +114,8 @@ python3 -m unittest discover -s tests -v
 | Offensive pentests | `tests/test_ot_pentest.py` | An attacker cannot bypass mTLS, read outside the point map, write as an unauthorized workload, replay a consumed dispatch, or steal a dispatch across connections |
 
 Every pentest test asserts that the attack is **blocked**. If any pentest test passes (meaning the attack succeeded), the lab's security model is broken and must be fixed before use.
+
+> Run tests on your host, not inside the running containers — the containers already own those IPs and ports, so the test servers can't bind to them.
 
 ### 6. Stop and clean up
 
