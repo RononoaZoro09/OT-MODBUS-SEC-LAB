@@ -113,7 +113,33 @@ python3 -m unittest discover -s tests -v
 | Defensive regressions | `tests/test_ot_security.py` | The controls work when used correctly (approved changes apply, audit logs record everything, roles are enforced) |
 | Offensive pentests | `tests/test_ot_pentest.py` | An attacker cannot bypass mTLS, read outside the point map, write as an unauthorized workload, replay a consumed dispatch, or steal a dispatch across connections |
 
-Every pentest test asserts that the attack is **blocked**. If any pentest test passes (meaning the attack succeeded), the lab's security model is broken and must be fixed before use.
+### Attack scenarios tested (PoC)
+
+The `poc.py` script plays the attacker against a running lab and verifies that all 11 attack scenarios are blocked:
+
+| # | Attack scenario | Control tested | Result |
+|---|-----------------|----------------|--------|
+| 1 | Connect to Modbus without a client certificate | Mutual TLS required | Blocked |
+| 2 | Read registers outside the PLC point map | Point-map bounds check | Blocked |
+| 3 | Read with wrong unit ID (2 instead of 1) | Unit ID filtering | Blocked |
+| 4 | Use disallowed function code (FC04 input registers) | Function-code allowlist | Blocked |
+| 5 | Write setpoint as hmi workload | Read-only workload enforcement | Blocked |
+| 6 | Write setpoint as scada workload | Read-only workload enforcement | Blocked |
+| 7 | Write setpoint as eng workload | Read-only workload enforcement | Blocked |
+| 8 | Read SIS-01 safety system as hmi | Conduit isolation (SCADA only) | Blocked |
+| 9 | Write to SIS-01 safety system | Safety system write protection | Blocked |
+| 10 | Write out-of-bounds value (999, limit 200–280) | Engineering bounds check | Blocked |
+| 11 | Write to wrong address (register 1 instead of 4) | Single writable address per asset | Blocked |
+
+Run the PoC against a live lab:
+
+```bash
+docker compose exec -T client python /app/poc.py
+```
+
+Expected output: all 11 attacks BLOCKED.
+
+Every pentest test and every PoC attack asserts that the attack is **blocked**. If any test passes (meaning the attack succeeded), the lab's security model is broken and must be fixed before use.
 
 > Run tests on your host, not inside the running containers — the containers already own those IPs and ports, so the test servers can't bind to them.
 
@@ -143,7 +169,9 @@ This removes all containers and the runtime volume (PKI keys, ledger, accounts).
 ├── src/             hmi.py, ot_client.py, ot_pki.py, ot_server.py,
 │   │                 ot_setup.py, ot_state.py, ot_zone.py, sim.py,
 │   │                 templates/, static/
-├── tests/           test_ot_security.py
+├── tests/           test_ot_security.py, test_ot_pentest.py
+├── poc.py           Attack proof-of-concept script
+├── run_tests.py     Human-readable test runner
 ├── .ot-lab/         runtime data (generated, gitignored)
 └── .venv/           local virtualenv (optional, gitignored)
 ```
