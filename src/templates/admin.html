@@ -262,7 +262,7 @@
             </thead>
             <tbody>
               {% for event in events %}
-                <tr>
+                <tr class="{% if event.outcome == 'denied' %}audit-row--denied{% endif %}">
                   <td>{{ utc_time(event.timestamp) }}</td>
                   <td><span class="audit-layer">{{ event.layer }}</span> {{ event.action }}</td>
                   <td>{{ event.outcome }}</td>

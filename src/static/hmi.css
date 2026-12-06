@@ -21,6 +21,26 @@
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
 }
 
+[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #1a1f1c;
+  --panel: #242b28;
+  --surface: #2e3632;
+  --line: #4a5550;
+  --line-light: #5d6a65;
+  --ink: #e8efe8;
+  --muted: #9aa8a2;
+  --dark: #121614;
+  --accent: #5c8a7f;
+  --accent-dark: #4d756c;
+  --selected: #384740;
+  --focus: #7fb0a3;
+  --attention: #b8a03e;
+  --attention-bg: #3d3623;
+  --alarm: #c96b5c;
+  --alarm-bg: #3d2a27;
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
@@ -488,6 +508,17 @@ table { width: 100%; border-collapse: collapse; }
 .audit-table th, .audit-table td { vertical-align: top; }
 .audit-table tr:last-child td { border-bottom: 0; }
 .audit-layer { display: block; }
+
+.audit-row--denied {
+  background: var(--alarm-bg);
+}
+.audit-row--denied td {
+  color: var(--ink);
+}
+.audit-row--denied td:nth-child(3) {
+  color: var(--alarm);
+  font-weight: 700;
+}
 
 .messages { display: grid; gap: 0.5rem; }
 
