@@ -199,6 +199,21 @@ services:
       - OT_WEB_HOST=10.30.0.20
       - OT_TRUSTED_HOSTS=10.30.0.20,127.0.0.1,localhost
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_PLC_01_IP=10.40.0.11
+      - OT_PLC_02_IP=10.40.0.12
+      - OT_PLC_03_IP=10.40.0.13
+      - OT_PLC_04_IP=10.40.0.14
+      - OT_RTU_01_IP=10.60.0.21
+      - OT_RTU_02_IP=10.60.0.22
+      - OT_RTU_03_IP=10.60.0.23
+      - OT_RTU_04_IP=10.60.0.24
+      - OT_RTU_05_IP=10.60.0.25
+      - OT_RTU_06_IP=10.60.0.26
+      - OT_SIS_01_IP=10.50.0.31
+      - OT_WORKLOAD_SCADA_IP=10.30.0.20
+      - OT_WORKLOAD_HMI_IP=10.30.0.20
+      - OT_WORKLOAD_ENG_IP=10.30.0.20
+      - OT_WORKLOAD_HMI_CONTROL_IP=10.30.0.20
     ports:
       - "8443:8443"
     volumes:
