@@ -1,17 +1,17 @@
 # Secure Modbus Lab
 
-This is a training lab that simulates an oil and gas production facility's control network. It shows how secure remote access to industrial equipment (PLCs, RTUs, safety systems) should work — without connecting to any real plant.
+This lab simulates an oil and gas production facility's control network. It shows how secure remote access to industrial equipment should work. It does not connect to a real plant.
 
-Think of it as a flight simulator for OT (operational technology) security. Everything runs in containers on your computer. Nothing here talks to a real pipeline, wellhead, or factory.
+Everything runs in containers on your computer. The PLCs, RTUs, safety system, and HMI are all simulated. Nothing here talks to a real pipeline, wellhead, or factory.
 
 ## What is inside
 
 | Folder | What it holds |
 |--------|---------------|
-| `src/` | The lab software: simulated PLCs, RTUs, safety system, HMI console, and the security rules that gate access |
-| `docs/` | Setup manual, operator/engineer guide, and the network architecture (zones and conduits) |
-| `tests/` | Security regression tests that prove the access controls work |
-| `docker-compose.yml` | Starts all 14 simulated assets as containers |
+| `src/` | Lab software: simulated PLCs, RTUs, safety system, HMI console, and the security rules that gate access |
+| `docs/` | Setup manual, operator and engineer guide, network architecture (zones and conduits) |
+| `tests/` | Security tests that prove the access controls work |
+| `docker-compose.yml` | Starts 14 simulated assets as containers |
 | `Dockerfile` | Builds the container image |
 | `requirements.txt` | Python packages the lab needs |
 
@@ -19,23 +19,23 @@ Think of it as a flight simulator for OT (operational technology) security. Ever
 
 A small gathering and processing facility:
 
-- **6 wellheads** (RTU-01 to RTU-06) sending pressure, flow, and choke data
-- **4 PLCs** controlling separation, tanks, compression, and flare/water
-- **1 safety system** (SIS-01) that monitors trip status and gas alarms
+- **6 wellheads** (RTU-01 to RTU-06) send pressure, flow, and choke data
+- **4 PLCs** control separation, tanks, compression, and flare/water
+- **1 safety system** (SIS-01) monitors trip status and gas alarms
 - **1 HMI console** where operators and engineers review telemetry and request setpoint changes
 
-The lab is divided into zones, just like a real plant network:
+The lab uses four zones, like a real plant network:
 
 - **Z2 SCADA** (10.30.x): HMI console, SCADA polling
 - **Z3 Process control** (10.40.x): PLCs
 - **Z4 Safety** (10.50.x): SIS safety system, read-only
 - **Z5 Field / remote** (10.60.x): Wellhead RTUs, read-only
 
-No zone can talk to another unless a specific conduit allows it. By default, everything is denied.
+No zone can talk to another unless a conduit allows it. Everything else is denied.
 
 ## Lab topology
 
-The diagram below shows the containerized lab: the zones, what runs in each zone, the transport layer between them, and where an attacker sits.
+The diagram shows the zones, what runs in each, the transport between them, and where an attacker sits.
 
 ```mermaid
 flowchart TB
@@ -95,7 +95,7 @@ flowchart TB
 | Component | Container IP | Zone | Role |
 |-----------|-------------|------|------|
 | Attacker / client | 10.30.0.50 | Z2 | Test client that plays the attacker |
-| HMI console | 10.30.0.20 | Z2 | HTTPS operator/engineer console (port 8443) |
+| HMI console | 10.30.0.20 | Z2 | HTTPS operator and engineer console (port 8443) |
 | PLC-01..04 | 10.40.0.11-14 | Z3 | Process control PLCs (mTLS Modbus port 1502) |
 | SIS-01 | 10.50.0.31 | Z4 | Safety system — read-only telemetry |
 | RTU-01..06 | 10.60.0.21-26 | Z5 | Wellhead RTUs — read-only telemetry |
@@ -105,44 +105,52 @@ flowchart TB
 | Layer | Protocol | Port | What it protects |
 |-------|----------|------|------------------|
 | Browser to HMI | HTTPS | 8443 | Sign-in, CSRF tokens, secure cookies, change requests |
-| HMI to PLCs | mTLS (Mutual TLS) | 1502 | Workload identity + Modbus point policy |
-| Attacker to PLCs/RTUs/SIS | mTLS (Mutual TLS) | 1502 | Same workload identity + point policy — no bypass |
+| HMI to PLCs | mTLS | 1502 | Workload identity + Modbus point policy |
+| Attacker to PLCs/RTUs/SIS | mTLS | 1502 | Same workload identity + point policy — no bypass |
 
 ### What an attacker can and cannot do
 
-The attacker container starts in Z2 with network reachability to all other containers, but every Modbus connection must pass the same mTLS + workload-identity + point-policy checks as any legitimate client.
+The attacker container starts in Z2 with reachability to all other containers. Every Modbus connection must pass the same mTLS, workload identity, and point-policy checks as any legitimate client.
 
 | Attacker tries | Result | Why |
 |----------------|--------|-----|
 | Connect to Modbus without a client certificate | Blocked | Server requires `CERT_REQUIRED`; no plaintext fallback |
 | Read registers outside a PLC's point map | Blocked | `ILLEGAL_ADDRESS` — only mapped points allowed |
 | Read with wrong unit ID | Blocked | Only unit 1 permitted |
-| Use FC04 / other disallowed function codes | Blocked | Only FC03 reads and FC06 writes permitted |
+| Use FC04 or other disallowed function codes | Blocked | Only FC03 reads and FC06 writes permitted |
 | Write a setpoint as hmi / scada / eng workload | Blocked | Only `hmi-control` workload may write |
-| Write to SIS-01 (safety system) | Blocked | SIS is read-only for all workloads |
+| Write to SIS-01 safety system | Blocked | SIS is read-only for all workloads |
 | Write an out-of-bounds value | Blocked | Engineering bounds enforced per asset |
 | Write to the wrong register address | Blocked | Only one mapped writable address per asset |
 | Replay a consumed dispatch | Blocked | Dispatches are consumed exactly once |
 | Use a dispatch from a different connection | Blocked | Dispatches are bound to the source TCP port |
 
-Run the proof-of-concept against a live lab to see all 11 attacks blocked:
+Run the proof-of-concept against a live lab:
 
 ```bash
 docker compose up --build -d
 docker compose exec -T client python /app/poc.py
 ```
 
+Expected output: all 11 attacks blocked.
 
-- **Mutual TLS** on every Modbus connection — no plaintext, no fallback
-- **Workload identity** — each client (HMI, SCADA, engineer CLI) proves who it is with a certificate
-- **Least privilege** — SCADA can read telemetry; HMI can read telemetry; only `hmi-control` can write a setpoint, and only to one approved register per asset
-- **Segregation of duties** — an operator requests a change; a *different* engineer must approve it; the operator then executes it. One person cannot request and approve the same change.
-- **Time-boxed writes** — approvals expire after 5 minutes; the execution window is 10 seconds; no automatic retries
-- **Audit ledger** — every request, approval, denial, and applied setpoint is recorded with who did what and when
+## Security features
+
+**Mutual TLS** on every Modbus connection. No plaintext, no fallback.
+
+**Workload identity**. Each client (HMI, SCADA, engineer CLI) proves who it is with a certificate.
+
+**Least privilege**. SCADA reads telemetry. HMI reads telemetry. Only `hmi-control` writes a setpoint, and only to one approved register per asset.
+
+**Segregation of duties**. An operator requests a change. A different engineer approves it. The operator then executes it. One person cannot request and approve the same change.
+
+**Time-boxed writes**. Approvals expire after 5 minutes. The execution window is 10 seconds. No automatic retries.
+
+**Audit ledger**. Every request, approval, denial, and applied setpoint is recorded with who did what and when.
 
 ## How to fire it up
 
-You need Docker and Docker Compose installed. That's it — no Python installation required on your host.
+You need Docker and Docker Compose installed. That's it. No Python installation required on your host.
 
 ### 1. Configure accounts (optional)
 
@@ -161,7 +169,7 @@ docker compose up --build -d
 
 This builds the images, initializes the PKI and ledger, creates two accounts, and starts all 14 containers.
 
-### 2. Open the HMI console
+### 3. Open the HMI console
 
 Open your browser to:
 
@@ -169,42 +177,42 @@ Open your browser to:
 https://127.0.0.1:8443/login
 ```
 
-You will get a certificate warning because the lab uses its own private CA. That is expected — do not add this CA to your system trust store.
+You will get a certificate warning because the lab uses its own private CA. That is expected. Do not add this CA to your system trust store.
 
-Sign in with the operator and engineer accounts. Their passwords are set via environment variables in a `.env` file (copy `.env.example` to `.env` and change them before starting):
+Sign in with the operator and engineer accounts. Their passwords come from the `.env` file:
 
 | Role | Username | What you can do | What you cannot do |
 |------|----------|-----------------|--------------------|
 | Operator | `operator` | View PLC telemetry; request setpoint changes; execute approved changes you requested; view your own change queue | Approve your own requests; approve another operator's requests; execute changes you didn't request; view other operators' requests; view audit events; read SIS-01 |
 | Engineer | `engineer` | View all change requests; approve or revoke pending/approved dispatches; view the full audit events ledger | Execute changes; request changes; approve a change you requested yourself |
 
-### Operator workflow (end to end)
+### Operator workflow
 
-1. **Sign in** as `operator` at `https://127.0.0.1:8443/login`.
-2. **Select a PLC** (PLC-01 or PLC-02 are the only ones with writable setpoints).
-3. **Review telemetry** — read the live register values and confirm the current state before requesting a change.
-4. **Request approval** — enter the exact register value and a reason (ticket number or description, 8–120 characters). No command is sent to the PLC yet.
-5. **Wait for engineering approval** — an engineer must review and approve the request. Approval is valid for 5 minutes and cannot change the value you requested.
-6. **Execute once** — reload the console, verify the approval is still active, confirm the value matches your ticket, then select **Execute once**. This sends exactly one Modbus write to the PLC.
-7. **Verify** — confirm the change is **Applied** and that fresh telemetry shows the new register value.
+1. Sign in as `operator`.
+2. Select a PLC (PLC-01 or PLC-02 are the only ones with writable setpoints).
+3. Review telemetry. Read the live register values and confirm the current state before requesting a change.
+4. Request approval. Enter the exact register value and a reason (ticket number or description, 8–120 characters). No command is sent yet.
+5. Wait for an engineer to approve. Approval is valid for 5 minutes and cannot change the value you requested.
+6. Execute once. Reload the console, verify the approval is still active, confirm the value matches your ticket, then select **Execute once**. This sends exactly one Modbus write to the PLC.
+7. Verify. Confirm the change is **Applied** and that fresh telemetry shows the new register value.
 
-### Engineer workflow (end to end)
+### Engineer workflow
 
-1. **Sign in** as `engineer` at `https://127.0.0.1:8443/login`.
-2. **Review the change queue** — you see all pending requests from all operators, not just your own.
-3. **Verify each request** — match the change number, requester, asset, wire address, exact value, and ticket/reason against your change ticket.
-4. **Approve for 5 minutes** or **Revoke** — approval sends no command and cannot change the requested value. Revocation withdraws the request immediately.
-5. **View audit events** — see every request, approval, denial, and applied setpoint with actor, asset, timestamp, and detail.
+1. Sign in as `engineer`.
+2. Review the change queue. You see all pending requests from all operators.
+3. Verify each request. Match the change number, requester, asset, wire address, exact value, and ticket reason against your change ticket.
+4. Approve for 5 minutes or Revoke. Approval sends no command and cannot change the requested value. Revocation withdraws the request immediately.
+5. View audit events. See every request, approval, denial, and applied setpoint with actor, asset, timestamp, and detail.
 
-### Segregation of duties (why it matters)
+### Segregation of duties
 
-The lab enforces that **one person cannot request and approve the same change**:
+One person cannot request and approve the same change:
 
-- An operator requests → a *different* engineer must approve.
-- An engineer cannot approve their own request (the system rejects it).
-- The requesting operator executes — the engineer cannot execute.
+- An operator requests. A different engineer approves.
+- An engineer cannot approve their own request.
+- The requesting operator executes. The engineer cannot execute.
 - Approval is time-boxed: 5 minutes to approve, 10 seconds to execute once dispatched.
-- No automatic retries — if a write fails, the operator must check the ledger and live register before deciding what to do.
+- No automatic retries. If a write fails, check the ledger and live register before deciding what to do.
 
 ### Change states
 
@@ -221,11 +229,10 @@ The lab enforces that **one person cannot request and approve the same change**:
 
 - Passwords: 14 to 128 characters, entered with hidden terminal input during setup.
 - Sessions: 30 minutes, secure cookies (`HttpOnly`, `Secure`, `SameSite=Strict`), rate-limited sign-in (10 attempts per minute).
-- Disabling an account invalidates its sessions and revokes its active changes. Applied values are not rolled back — a rollback requires a new request and approval.
+- Disabling an account invalidates its sessions and revokes its active changes. Applied values are not rolled back; a rollback requires a new request and approval.
 - Do not share accounts. The `eng` workload certificate used by the CLI is distinct from an engineer's HMI login.
 
-
-### 3. Run a telemetry read from the command line
+### 4. Run a telemetry read from the command line
 
 ```bash
 docker compose exec -T client python src/ot_client.py --as hmi --asset PLC-01 --read 1 --count 4 --port 1502
@@ -233,7 +240,7 @@ docker compose exec -T client python src/ot_client.py --as hmi --asset PLC-01 --
 
 Expected output: `[hmi] PLC-01 read reg 1 x4: [250, 55, 1200, 250]`
 
-### 4. See a denial in action
+### 5. See a denial in action
 
 Only `scada` can read the safety system. As `hmi`, this should be rejected:
 
@@ -241,54 +248,28 @@ Only `scada` can read the safety system. As `hmi`, this should be rejected:
 docker compose exec -T client python src/ot_client.py --as hmi --asset SIS-01 --read 1 --count 3 --port 1502
 ```
 
-### 5. Run the security tests (most important)
+### 6. Run the security tests
 
-There are two test suites. The **pentest tests** are the most important — they play the attacker and try to break every control:
+There are two test suites. The pentest tests are the most important — they play the attacker and try to break every control:
 
 ```bash
-# Human-readable summary:
 python3 run_tests.py
+```
 
-# Or raw unittest output:
+Or the raw output:
+
+```bash
 python3 -m unittest discover -s tests -v
 ```
 
 | Suite | File | What it proves |
 |-------|------|----------------|
-| Defensive regressions | `tests/test_ot_security.py` | The controls work when used correctly (approved changes apply, audit logs record everything, roles are enforced) |
+| Defensive regressions | `tests/test_ot_security.py` | The controls work when used correctly |
 | Offensive pentests | `tests/test_ot_pentest.py` | An attacker cannot bypass mTLS, read outside the point map, write as an unauthorized workload, replay a consumed dispatch, or steal a dispatch across connections |
 
-### Attack scenarios tested (PoC)
+Run tests on your host, not inside the running containers — the containers already own those IPs and ports, so the test servers cannot bind to them.
 
-The `poc.py` script plays the attacker against a running lab and verifies that all 11 attack scenarios are blocked:
-
-| # | Attack scenario | Control tested | Result |
-|---|-----------------|----------------|--------|
-| 1 | Connect to Modbus without a client certificate | Mutual TLS required | Blocked |
-| 2 | Read registers outside the PLC point map | Point-map bounds check | Blocked |
-| 3 | Read with wrong unit ID (2 instead of 1) | Unit ID filtering | Blocked |
-| 4 | Use disallowed function code (FC04 input registers) | Function-code allowlist | Blocked |
-| 5 | Write setpoint as hmi workload | Read-only workload enforcement | Blocked |
-| 6 | Write setpoint as scada workload | Read-only workload enforcement | Blocked |
-| 7 | Write setpoint as eng workload | Read-only workload enforcement | Blocked |
-| 8 | Read SIS-01 safety system as hmi | Conduit isolation (SCADA only) | Blocked |
-| 9 | Write to SIS-01 safety system | Safety system write protection | Blocked |
-| 10 | Write out-of-bounds value (999, limit 200–280) | Engineering bounds check | Blocked |
-| 11 | Write to wrong address (register 1 instead of 4) | Single writable address per asset | Blocked |
-
-Run the PoC against a live lab:
-
-```bash
-docker compose exec -T client python /app/poc.py
-```
-
-Expected output: all 11 attacks BLOCKED.
-
-Every pentest test and every PoC attack asserts that the attack is **blocked**. If any test passes (meaning the attack succeeded), the lab's security model is broken and must be fixed before use.
-
-> Run tests on your host, not inside the running containers — the containers already own those IPs and ports, so the test servers can't bind to them.
-
-### 6. Stop and clean up
+### 7. Stop and clean up
 
 ```bash
 docker compose down -v
@@ -298,11 +279,11 @@ This removes all containers and the runtime volume (PKI keys, ledger, accounts).
 
 ## Important warnings
 
-- **This is a lab, not a plant.** Do not connect it to any real industrial network.
-- All services run on your computer in containers. The security boundaries are software-enforced here; a real plant needs firewalls, hardware-isolated keys, and independent audit storage.
-- The default passwords above are for the lab only. Change them before any classroom or demonstration use.
+- This is a lab, not a plant. Do not connect it to any real industrial network.
+- All services run on your computer in containers. The security boundaries are software-enforced here. A real plant needs firewalls, hardware-isolated keys, and independent audit storage.
+- The passwords above are for the lab only. Change them before any classroom or demonstration use.
 
-## Directory layout after cleanup
+## Directory layout
 
 ```
 .
