@@ -164,10 +164,57 @@ You will get a certificate warning because the lab uses its own private CA. That
 
 Sign in with the operator and engineer accounts. Their passwords are set via environment variables in a `.env` file (copy `.env.example` to `.env` and change them before starting):
 
-| Role | What you can do |
-|------|-----------------|
-| Operator | Request setpoint changes, execute approved changes, view telemetry |
-| Engineer | Approve or revoke change requests, view audit events |
+| Role | Username | What you can do | What you cannot do |
+|------|----------|-----------------|--------------------|
+| Operator | `operator` | View PLC telemetry; request setpoint changes; execute approved changes you requested; view your own change queue | Approve your own requests; approve another operator's requests; execute changes you didn't request; view other operators' requests; view audit events; read SIS-01 |
+| Engineer | `engineer` | View all change requests; approve or revoke pending/approved dispatches; view the full audit events ledger | Execute changes; request changes; approve a change you requested yourself |
+
+### Operator workflow (end to end)
+
+1. **Sign in** as `operator` at `https://127.0.0.1:8443/login`.
+2. **Select a PLC** (PLC-01 or PLC-02 are the only ones with writable setpoints).
+3. **Review telemetry** — read the live register values and confirm the current state before requesting a change.
+4. **Request approval** — enter the exact register value and a reason (ticket number or description, 8–120 characters). No command is sent to the PLC yet.
+5. **Wait for engineering approval** — an engineer must review and approve the request. Approval is valid for 5 minutes and cannot change the value you requested.
+6. **Execute once** — reload the console, verify the approval is still active, confirm the value matches your ticket, then select **Execute once**. This sends exactly one Modbus write to the PLC.
+7. **Verify** — confirm the change is **Applied** and that fresh telemetry shows the new register value.
+
+### Engineer workflow (end to end)
+
+1. **Sign in** as `engineer` at `https://127.0.0.1:8443/login`.
+2. **Review the change queue** — you see all pending requests from all operators, not just your own.
+3. **Verify each request** — match the change number, requester, asset, wire address, exact value, and ticket/reason against your change ticket.
+4. **Approve for 5 minutes** or **Revoke** — approval sends no command and cannot change the requested value. Revocation withdraws the request immediately.
+5. **View audit events** — see every request, approval, denial, and applied setpoint with actor, asset, timestamp, and detail.
+
+### Segregation of duties (why it matters)
+
+The lab enforces that **one person cannot request and approve the same change**:
+
+- An operator requests → a *different* engineer must approve.
+- An engineer cannot approve their own request (the system rejects it).
+- The requesting operator executes — the engineer cannot execute.
+- Approval is time-boxed: 5 minutes to approve, 10 seconds to execute once dispatched.
+- No automatic retries — if a write fails, the operator must check the ledger and live register before deciding what to do.
+
+### Change states
+
+| State | Meaning | Who acts |
+|-------|---------|----------|
+| Pending approval | Waiting for engineering review. Expires after 30 minutes. | Engineer |
+| Approved for execution | Approved; the named operator has 5 minutes to start the write. | Operator |
+| Execution in progress | The write window is open for 10 seconds on the current connection. | Operator |
+| Applied | Committed to the PLC and audit ledger together. Verify with fresh telemetry. | Operator + Engineer |
+| Revoked or expired | Withdrawn or timed out. The PLC will not accept it. | Engineer / System |
+| Execution unconfirmed | No matching response received. Check the ledger and live register before retrying. | Operator |
+
+### Account rules
+
+- Passwords: 14 to 128 characters, entered with hidden terminal input during setup.
+- Sessions: 30 minutes, secure cookies (`HttpOnly`, `Secure`, `SameSite=Strict`), rate-limited sign-in (10 attempts per minute).
+- Disabling an account invalidates its sessions and revokes its active changes. Applied values are not rolled back — a rollback requires a new request and approval.
+- Do not share accounts. The `eng` workload certificate used by the CLI is distinct from an engineer's HMI login.
+
 
 ### 3. Run a telemetry read from the command line
 
