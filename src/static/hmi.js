@@ -104,3 +104,31 @@
   });
   updateVisibility();
 })();
+
+
+(function () {
+  const toggle = document.getElementById('theme-toggle');
+  if (!toggle) return;
+
+  const saved = localStorage.getItem('ot-theme');
+  if (saved === 'dark') {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    toggle.setAttribute('aria-pressed', 'true');
+    toggle.textContent = 'Light theme';
+  }
+
+  toggle.addEventListener('click', function () {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    if (isDark) {
+      document.documentElement.removeAttribute('data-theme');
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.textContent = 'Dark theme';
+      localStorage.setItem('ot-theme', 'light');
+    } else {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      toggle.setAttribute('aria-pressed', 'true');
+      toggle.textContent = 'Light theme';
+      localStorage.setItem('ot-theme', 'dark');
+    }
+  });
+})();
