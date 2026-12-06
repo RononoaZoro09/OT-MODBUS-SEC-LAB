@@ -33,7 +33,96 @@ The lab is divided into zones, just like a real plant network:
 
 No zone can talk to another unless a specific conduit allows it. By default, everything is denied.
 
-## Security features
+## Lab topology
+
+The diagram below shows the containerized lab: the zones, what runs in each zone, the transport layer between them, and where an attacker sits.
+
+```mermaid
+flowchart TB
+    %% Attacker
+    A[("Attacker<br/>client container<br/>10.30.0.50")]:::attacker
+
+    %% Z2 SCADA
+    subgraph Z2["Z2 SCADA 10.30.x"]
+        HMI[("HMI console<br/>10.30.0.20<br/>HTTPS 8443")]
+    end
+
+    %% Z3 Process control
+    subgraph Z3["Z3 Process control 10.40.x"]
+        PLC1[("PLC-01<br/>10.40.0.11<br/>mTLS Modbus 1502")]
+        PLC2[("PLC-02<br/>10.40.0.12<br/>mTLS Modbus 1502")]
+        PLC3[("PLC-03<br/>10.40.0.13<br/>mTLS Modbus 1502")]
+        PLC4[("PLC-04<br/>10.40.0.14<br/>mTLS Modbus 1502")]
+    end
+
+    %% Z4 Safety
+    subgraph Z4["Z4 Safety 10.50.x"]
+        SIS[("SIS-01<br/>10.50.0.31<br/>mTLS Modbus 1502<br/>read-only")]
+    end
+
+    %% Z5 Field
+    subgraph Z5["Z5 Field / remote 10.60.x"]
+        RTU1[("RTU-01<br/>10.60.0.21<br/>mTLS Modbus 1502<br/>read-only")]
+        RTU6[("RTU-06<br/>10.60.0.26<br/>mTLS Modbus 1502<br/>read-only")]
+    end
+
+    %% Transport
+    A -.->|HTTPS 8443<br/>browser to HMI| HMI
+    HMI -->|mTLS Modbus 1502<br/>FC03 reads only| PLC1
+    HMI -->|mTLS Modbus 1502<br/>FC03 reads only| PLC2
+    A -.->|mTLS Modbus 1502<br/>direct to PLCs| PLC1
+    A -.->|mTLS Modbus 1502<br/>direct to SIS| SIS
+    A -.->|mTLS Modbus 1502<br/>direct to RTUs| RTU1
+
+    classDef attacker fill:#ffdddd,stroke:#c96b5c,stroke-width:2px;
+    classDef safe fill:#e4eee8,stroke:#24706b,stroke-width:1px;
+    classDef zone fill:#fcfcf8,stroke:#9ba9a0,stroke-width:1px;
+    class Z2,Z3,Z4,Z5 zone;
+    class SIS,RTU1,RTU6 safe;
+```
+
+### Components
+
+| Component | Container IP | Zone | Role |
+|-----------|-------------|------|------|
+| Attacker / client | 10.30.0.50 | Z2 | Test client that plays the attacker |
+| HMI console | 10.30.0.20 | Z2 | HTTPS operator/engineer console (port 8443) |
+| PLC-01..04 | 10.40.0.11-14 | Z3 | Process control PLCs (mTLS Modbus port 1502) |
+| SIS-01 | 10.50.0.31 | Z4 | Safety system — read-only telemetry |
+| RTU-01..06 | 10.60.0.21-26 | Z5 | Wellhead RTUs — read-only telemetry |
+
+### Transport layers
+
+| Layer | Protocol | Port | What it protects |
+|-------|----------|------|------------------|
+| Browser to HMI | HTTPS | 8443 | Sign-in, CSRF tokens, secure cookies, change requests |
+| HMI to PLCs | mTLS (Mutual TLS) | 1502 | Workload identity + Modbus point policy |
+| Attacker to PLCs/RTUs/SIS | mTLS (Mutual TLS) | 1502 | Same workload identity + point policy — no bypass |
+
+### What an attacker can and cannot do
+
+The attacker container starts in Z2 with network reachability to all other containers, but every Modbus connection must pass the same mTLS + workload-identity + point-policy checks as any legitimate client.
+
+| Attacker tries | Result | Why |
+|----------------|--------|-----|
+| Connect to Modbus without a client certificate | Blocked | Server requires `CERT_REQUIRED`; no plaintext fallback |
+| Read registers outside a PLC's point map | Blocked | `ILLEGAL_ADDRESS` — only mapped points allowed |
+| Read with wrong unit ID | Blocked | Only unit 1 permitted |
+| Use FC04 / other disallowed function codes | Blocked | Only FC03 reads and FC06 writes permitted |
+| Write a setpoint as hmi / scada / eng workload | Blocked | Only `hmi-control` workload may write |
+| Write to SIS-01 (safety system) | Blocked | SIS is read-only for all workloads |
+| Write an out-of-bounds value | Blocked | Engineering bounds enforced per asset |
+| Write to the wrong register address | Blocked | Only one mapped writable address per asset |
+| Replay a consumed dispatch | Blocked | Dispatches are consumed exactly once |
+| Use a dispatch from a different connection | Blocked | Dispatches are bound to the source TCP port |
+
+Run the proof-of-concept against a live lab to see all 11 attacks blocked:
+
+```bash
+docker compose up --build -d
+docker compose exec -T client python /app/poc.py
+```
+
 
 - **Mutual TLS** on every Modbus connection — no plaintext, no fallback
 - **Workload identity** — each client (HMI, SCADA, engineer CLI) proves who it is with a certificate
