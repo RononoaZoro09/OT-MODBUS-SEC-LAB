@@ -39,6 +39,10 @@ The diagram below shows the containerized lab: the zones, what runs in each zone
 
 ```mermaid
 flowchart TB
+    %% People
+    OP[("Operator<br/>browser")]:::person
+    EN[("Engineer<br/>browser")]:::person
+
     %% Attacker
     A[("Attacker<br/>client container<br/>10.30.0.50")]:::attacker
 
@@ -66,6 +70,10 @@ flowchart TB
         RTU6[("RTU-06<br/>10.60.0.26<br/>mTLS Modbus 1502<br/>read-only")]
     end
 
+    %% People to HMI
+    OP -.->|HTTPS 8443<br/>requests changes| HMI
+    EN -.->|HTTPS 8443<br/>approves / revokes| HMI
+
     %% Transport
     A -.->|HTTPS 8443<br/>browser to HMI| HMI
     HMI -->|mTLS Modbus 1502<br/>FC03 reads only| PLC1
@@ -75,6 +83,7 @@ flowchart TB
     A -.->|mTLS Modbus 1502<br/>direct to RTUs| RTU1
 
     classDef attacker fill:#ffdddd,stroke:#c96b5c,stroke-width:2px;
+    classDef person fill:#e4eee8,stroke:#24706b,stroke-width:1px;
     classDef safe fill:#e4eee8,stroke:#24706b,stroke-width:1px;
     classDef zone fill:#fcfcf8,stroke:#9ba9a0,stroke-width:1px;
     class Z2,Z3,Z4,Z5 zone;
