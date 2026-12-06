@@ -1,0 +1,4 @@
+.ot-lab/
+__pycache__/
+.venv/
+.git/

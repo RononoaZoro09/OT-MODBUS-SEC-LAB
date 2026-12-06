@@ -1,0 +1,246 @@
+services:
+  init:
+    build: .
+    command: >
+      sh -c "python src/ot_setup.py init &&
+             python src/ot_setup.py set-user operator --role operator --password ${OT_OPERATOR_PASSWORD:-LabOperatorPass14!} &&
+             python src/ot_setup.py set-user engineer --role engineer --password ${OT_ENGINEER_PASSWORD:-LabEngineerPass14!}"
+    volumes:
+      - ot-lab:/app/.ot-lab
+    environment:
+      - OT_PLC_01_IP=10.40.0.11
+      - OT_PLC_02_IP=10.40.0.12
+      - OT_PLC_03_IP=10.40.0.13
+      - OT_PLC_04_IP=10.40.0.14
+      - OT_RTU_01_IP=10.60.0.21
+      - OT_RTU_02_IP=10.60.0.22
+      - OT_RTU_03_IP=10.60.0.23
+      - OT_RTU_04_IP=10.60.0.24
+      - OT_RTU_05_IP=10.60.0.25
+      - OT_RTU_06_IP=10.60.0.26
+      - OT_SIS_01_IP=10.50.0.31
+      - OT_WEB_HOST=10.30.0.20
+
+  plc-01:
+    build: .
+    command: python src/ot_server.py PLC-01 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.40.0.11
+    environment:
+      - OT_PLC_01_IP=10.40.0.11
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  plc-02:
+    build: .
+    command: python src/ot_server.py PLC-02 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.40.0.12
+    environment:
+      - OT_PLC_02_IP=10.40.0.12
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  plc-03:
+    build: .
+    command: python src/ot_server.py PLC-03 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.40.0.13
+    environment:
+      - OT_PLC_03_IP=10.40.0.13
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  plc-04:
+    build: .
+    command: python src/ot_server.py PLC-04 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.40.0.14
+    environment:
+      - OT_PLC_04_IP=10.40.0.14
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  rtu-01:
+    build: .
+    command: python src/ot_server.py RTU-01 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.60.0.21
+    environment:
+      - OT_RTU_01_IP=10.60.0.21
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  rtu-02:
+    build: .
+    command: python src/ot_server.py RTU-02 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.60.0.22
+    environment:
+      - OT_RTU_02_IP=10.60.0.22
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  rtu-03:
+    build: .
+    command: python src/ot_server.py RTU-03 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.60.0.23
+    environment:
+      - OT_RTU_03_IP=10.60.0.23
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  rtu-04:
+    build: .
+    command: python src/ot_server.py RTU-04 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.60.0.24
+    environment:
+      - OT_RTU_04_IP=10.60.0.24
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  rtu-05:
+    build: .
+    command: python src/ot_server.py RTU-05 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.60.0.25
+    environment:
+      - OT_RTU_05_IP=10.60.0.25
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  rtu-06:
+    build: .
+    command: python src/ot_server.py RTU-06 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.60.0.26
+    environment:
+      - OT_RTU_06_IP=10.60.0.26
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  sis-01:
+    build: .
+    command: python src/ot_server.py SIS-01 --static
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.50.0.31
+    environment:
+      - OT_SIS_01_IP=10.50.0.31
+      - OT_ENFORCE_SOURCE_IP=false
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  hmi:
+    build: .
+    command: python src/hmi.py
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.30.0.20
+    environment:
+      - OT_WEB_HOST=10.30.0.20
+      - OT_TRUSTED_HOSTS=10.30.0.20,127.0.0.1,localhost
+      - OT_ENFORCE_SOURCE_IP=false
+    ports:
+      - "8443:8443"
+    volumes:
+      - ot-lab:/app/.ot-lab
+
+  client:
+    build: .
+    image: ot-lab-client
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      ot-lab:
+        ipv4_address: 10.30.0.50
+    environment:
+      - OT_ENFORCE_SOURCE_IP=false
+      - OT_PLC_01_IP=10.40.0.11
+      - OT_PLC_02_IP=10.40.0.12
+      - OT_PLC_03_IP=10.40.0.13
+      - OT_PLC_04_IP=10.40.0.14
+      - OT_RTU_01_IP=10.60.0.21
+      - OT_RTU_02_IP=10.60.0.22
+      - OT_RTU_03_IP=10.60.0.23
+      - OT_RTU_04_IP=10.60.0.24
+      - OT_RTU_05_IP=10.60.0.25
+      - OT_RTU_06_IP=10.60.0.26
+      - OT_SIS_01_IP=10.50.0.31
+      - OT_WORKLOAD_SCADA_IP=10.30.0.50
+      - OT_WORKLOAD_HMI_IP=10.30.0.50
+      - OT_WORKLOAD_ENG_IP=10.30.0.50
+      - OT_WORKLOAD_HMI_CONTROL_IP=10.30.0.50
+    volumes:
+      - ot-lab:/app/.ot-lab
+    tty: true
+    stdin_open: true
+
+networks:
+  ot-lab:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.0.0.0/8
+
+volumes:
+  ot-lab:

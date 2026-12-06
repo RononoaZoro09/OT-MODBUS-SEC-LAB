@@ -1,0 +1,5 @@
+.ot-lab/
+.venv/
+__pycache__/
+*.pyc
+.env

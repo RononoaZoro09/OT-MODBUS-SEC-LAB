@@ -1,0 +1,282 @@
+{% extends 'base.html' %}
+
+{% block title %}Control room{% endblock %}
+{% block main_class %}console{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
+{% endblock %}
+
+{% macro utc_time(value) -%}
+  {%- if value -%}
+    <time datetime="{{ value }}">{{ value | replace('T', ' ') }}</time>
+  {%- else -%}
+    <span class="muted">Not set</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro change_action(endpoint, label, kind, change_id, asset) -%}
+  <form method="post" action="{{ url_for(endpoint, change_id=change_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="asset" value="{{ asset }}">
+    <button class="button {{ kind }}" type="submit">{{ label }}<span class="sr-only">, change #{{ change_id }}</span></button>
+  </form>
+{%- endmacro %}
+
+{% block content %}
+  {% set selected = assets.get(asset) %}
+  <header class="facility">
+    <div>
+      <p class="eyebrow">Upstream production / Facility simulator</p>
+      <h1>Gathering &amp; Processing</h1>
+      <p class="muted">PLC telemetry and controlled register changes on loopback.</p>
+    </div>
+    <div class="facility-index">
+      <span class="zone-tile">Z2</span>
+      <div>
+        <strong>Control room</strong>
+        <span class="eyebrow">Browser HMI</span>
+      </div>
+    </div>
+  </header>
+
+  <nav class="equipment-nav" aria-label="Select a PLC">
+    <p class="eyebrow">Process control / Equipment</p>
+    <ul class="equipment-list" role="list">
+      {% for tag, plc in assets.items() %}
+        <li>
+          <a class="equipment-link" href="{{ url_for('admin', asset=tag) }}"{% if tag == asset %} aria-current="page"{% endif %}>
+            <strong class="mono">{{ tag }}</strong>
+            <span>{{ plc.label }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </nav>
+
+  <div class="overview">
+    {% if selected %}
+      <section class="panel telemetry" aria-labelledby="telemetry-title" data-telemetry-url="{{ url_for('telemetry', asset=asset) }}" data-state="waiting">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Telemetry / Holding registers</p>
+            <h2 id="telemetry-title"><span class="equipment-tag">{{ asset }}</span> {{ selected.label }}</h2>
+            <p class="device-endpoint mono">{{ selected.zone }} / {{ selected.ip }}:{{ modbus_port }}</p>
+          </div>
+          <div class="telemetry-controls">
+            <span class="connection" data-telemetry-status role="status">Awaiting sample</span>
+            <button class="button" type="button" data-refresh hidden>Refresh now</button>
+          </div>
+        </div>
+
+        <div class="sample-strip">
+          <div>
+            <span class="eyebrow">Last sample (UTC)</span>
+            <span class="mono" data-sample-time>Not sampled</span>
+          </div>
+          <p class="sample-quality" id="sample-quality" data-sample-quality>No register values</p>
+        </div>
+
+        <table class="points" aria-describedby="sample-quality">
+          <caption class="sr-only">{{ asset }} holding registers and wire addresses</caption>
+          <thead>
+            <tr>
+              <th scope="col">Wire addr.</th>
+              <th scope="col">Point</th>
+              <th scope="col">Register value</th>
+              <th scope="col">Write access</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for label, unit in selected.points %}
+              <tr>
+                <td class="address mono">{{ loop.index }}</td>
+                <th scope="row">{{ label }}</th>
+                <td><span class="reading mono" data-register>--</span> {% if unit %}<span class="point-unit">{{ unit }}</span>{% endif %}</td>
+                <td class="point-access">{{ 'Approval required' if writable and loop.index == writable[0] else 'Read only' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+
+        <div class="telemetry-footer">
+          <p>Raw register values. Polling about every 5 seconds while this tab is visible.</p>
+          <a href="{{ url_for('login') }}" data-sign-in hidden>Sign in again</a>
+          <noscript>Enable JavaScript to poll telemetry.</noscript>
+        </div>
+      </section>
+    {% else %}
+      <section class="panel panel-heading" aria-labelledby="telemetry-title">
+        <div>
+          <h2 id="telemetry-title">PLC telemetry</h2>
+          <p class="muted">Select a PLC to view its registers.</p>
+        </div>
+      </section>
+    {% endif %}
+
+    <section class="panel topology" aria-labelledby="topology-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Network policy / Reference</p>
+          <h2 id="topology-title">Zones &amp; conduits</h2>
+        </div>
+      </div>
+      <dl class="conduit-list">
+        <div class="conduit">
+          <dt><span class="conduit-tag">WEB</span> Browser to Z2</dt>
+          <dd>HTTPS for sign-in and console access. The browser does not speak Modbus.</dd>
+        </div>
+        <div class="conduit">
+          <dt><span class="conduit-tag">C1</span> Z2 control room to Z3 PLCs</dt>
+          <dd>Modbus over mutual TLS on port <span class="mono">{{ modbus_port }}</span>. The PLC checks workload identity and point policy.</dd>
+        </div>
+        <div class="conduit">
+          <dt><span class="conduit-tag">C7</span> Z4 Safety (SIS)</dt>
+          <dd>Read-only status to SCADA. No HMI polling or write path.</dd>
+        </div>
+        <div class="conduit">
+          <dt><span class="conduit-tag">C2</span> Z5 Field (RTUs)</dt>
+          <dd>SCADA-only telemetry in this simulation. Not polled by the HMI.</dd>
+        </div>
+      </dl>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="control-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Change control / C1</p>
+        <h2 id="control-title">Register changes</h2>
+      </div>
+      <span class="badge">Locked by default</span>
+    </div>
+    <div class="panel-body">
+      <p>Only <strong class="mono">PLC-01 / addr. 4</strong> and <strong class="mono">PLC-02 / addr. 3</strong> are eligible. An engineer&rsquo;s approval is valid for 5 minutes and allows one execution of the exact requested value.</p>
+      <ol class="workflow" role="list" aria-label="Change workflow">
+        <li><span class="step">01</span> Operator requests</li>
+        <li><span class="step">02</span> Engineer approves</li>
+        <li><span class="step">03</span> Requesting operator executes once</li>
+      </ol>
+
+      {% if user.role == 'operator' and selected and writable %}
+        {% set address, minimum, maximum = writable %}
+        <form class="request-form" method="post" action="{{ url_for('new_change') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="asset" value="{{ asset }}">
+          <p class="request-target"><strong class="mono">{{ asset }} / addr. {{ address }}</strong> <span class="muted">Requesting approval does not execute a write.</span></p>
+          <div class="field">
+            <label for="request-value">Exact register value</label>
+            <input id="request-value" name="value" type="number" inputmode="numeric" min="{{ minimum }}" max="{{ maximum }}" step="1" aria-describedby="value-bounds" required>
+            <small id="value-bounds">Integer, {{ minimum }} to {{ maximum }} inclusive</small>
+          </div>
+          <div class="field">
+            <label for="request-reason">Reason</label>
+            <input id="request-reason" name="reason" type="text" minlength="8" maxlength="120" aria-describedby="reason-length" required>
+            <small id="reason-length">8 to 120 characters</small>
+          </div>
+          <button class="button button--primary" type="submit">Request approval</button>
+        </form>
+      {% elif user.role == 'operator' and selected %}
+        <p class="policy-note"><strong class="mono">{{ asset }}</strong> is read only. No change can be requested for this PLC.</p>
+      {% elif user.role == 'engineer' %}
+        <p class="policy-note">Engineers approve or revoke requests in the queue. Execution is a separate operator action.</p>
+      {% elif user.role == 'viewer' %}
+        <p class="policy-note">Viewer access is read only. Change actions are not available for this role.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if user.role in ('operator', 'engineer') %}
+    {% set state_labels = {
+      'pending': 'Pending approval', 'approved': 'Approved for execution',
+      'dispatching': 'Execution in progress', 'applied': 'Applied',
+      'expired': 'Expired', 'revoked': 'Revoked', 'unconfirmed': 'Execution unconfirmed'
+    } %}
+    <section class="panel" aria-labelledby="queue-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">{% if user.role == 'engineer' %}Recent requests{% else %}Your requests{% endif %} / UTC</p>
+          <h2 id="queue-title">Change queue</h2>
+        </div>
+        <a class="button" href="{{ url_for('admin', asset=asset) }}">Reload console</a>
+      </div>
+      {% if changes %}
+        <p class="section-note">Queue state is a snapshot from page load. An unconfirmed execution may still have reached the PLC.</p>
+        <ol class="queue-list" role="list" aria-label="Change requests">
+          {% for change in changes %}
+            <li class="queue-entry">
+              <div class="change-target">
+                <h3>Change #{{ change.id }}</h3>
+                <p class="mono">{{ change.asset }} / addr. {{ change.address }}</p>
+                <dl><dt>Exact value</dt><dd class="exact-value mono">{{ change.value }}</dd></dl>
+              </div>
+              <dl><dt>Reason</dt><dd>{{ change.reason }}</dd></dl>
+              <dl>
+                <dt>Requested by</dt><dd>{{ change.requested_by }}</dd>
+                <dt>Approved by</dt><dd>{{ change.approved_by or 'Not approved' }}</dd>
+              </dl>
+              <dl>
+                <dt>Created (UTC)</dt><dd>{{ utc_time(change.created_at) }}</dd>
+                <dt>Window ends (UTC)</dt><dd>{{ utc_time(change.expires_at) }}</dd>
+              </dl>
+              <div class="change-decision">
+                <span class="badge state--{{ change.state }}">{{ state_labels.get(change.state, change.state) }}</span>
+                {% if user.role == 'engineer' and change.state in ('pending', 'approved', 'dispatching') %}
+                  {% if change.state == 'pending' %}
+                    {{ change_action('approve_change', 'Approve for 5 min', 'button--primary', change.id, asset) }}
+                  {% endif %}
+                  {{ change_action('revoke_change', 'Revoke request', '', change.id, asset) }}
+                {% elif user.role == 'operator' and change.state == 'approved' and change.requested_by == user.username %}
+                  {{ change_action('execute_change', 'Execute once', 'button--primary', change.id, asset) }}
+                {% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <p class="section-note">No change requests to show.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if user.role == 'engineer' %}
+    <section class="panel" aria-labelledby="audit-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Engineer view / UTC</p>
+          <h2 id="audit-title">Audit events</h2>
+        </div>
+      </div>
+      {% if events %}
+        <p class="section-note">Recent lab events at page load. Scroll the table if needed to see all fields.</p>
+        <div class="table-scroll" role="region" aria-label="Audit event table" tabindex="0">
+          <table class="audit-table">
+            <thead>
+              <tr>
+                <th scope="col">Time (UTC)</th>
+                <th scope="col">Layer / action</th>
+                <th scope="col">Outcome</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Asset</th>
+                <th scope="col">Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for event in events %}
+                <tr>
+                  <td>{{ utc_time(event.timestamp) }}</td>
+                  <td><span class="audit-layer">{{ event.layer }}</span> {{ event.action }}</td>
+                  <td>{{ event.outcome }}</td>
+                  <td>{{ event.actor or 'Not recorded' }}</td>
+                  <td class="mono">{{ event.asset or 'Not recorded' }}</td>
+                  <td>{{ event.detail }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="section-note">No audit events to show.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

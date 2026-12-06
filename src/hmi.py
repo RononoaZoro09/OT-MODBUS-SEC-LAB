@@ -1,0 +1,315 @@
+"""Local HTTPS HMI: telemetry, engineering review and supervised changes."""
+
+import argparse
+import asyncio
+import os
+import secrets
+import sqlite3
+import time
+from collections import deque
+from datetime import UTC, datetime, timedelta
+from functools import wraps
+from threading import BoundedSemaphore, Lock
+
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from pymodbus.exceptions import ModbusException
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from ot_pki import client_context, runtime_dir, server_context, verify_runtime_dir
+from ot_setup import PASSWORD_METHOD, SESSION_KEY, USERNAME, WEB_HOST
+from ot_state import Conflict, State
+from ot_zone import ASSETS, PORT, UNIT_ID, WRITABLE, modbus_client
+
+WEB_PORT = 8443
+PLCS = {name: cfg for name, cfg in ASSETS.items() if cfg["zone"] == "Z3"}
+
+
+class DeviceUnavailable(Exception):
+    """No Modbus command was sent on this connection."""
+
+
+def create_app(root, modbus_port=PORT):
+    verify_runtime_dir(root)
+    state = State(root)
+    secret = (root / SESSION_KEY).read_bytes()
+    if len(secret) != 32:
+        raise ValueError("invalid HMI signing key; use an initialized runtime")
+    read_tls = client_context(root, "hmi")
+    control_tls = client_context(root, "hmi-control")
+
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=secret,
+        TRUSTED_HOSTS=[h.strip() for h in os.environ.get("OT_TRUSTED_HOSTS", WEB_HOST).split(",")],
+        SESSION_COOKIE_NAME="__Host-ot_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        SESSION_COOKIE_PATH="/",
+        SESSION_REFRESH_EACH_REQUEST=False,
+        PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
+        MAX_CONTENT_LENGTH=8192,
+        MAX_FORM_MEMORY_SIZE=8192,
+        MAX_FORM_PARTS=12,
+    )
+    dummy_hash = generate_password_hash(secrets.token_urlsafe(32), method=PASSWORD_METHOD)
+    attempts, login_lock = deque(), Lock()
+    password_workers = BoundedSemaphore(2)
+
+    @app.before_request
+    def protect_request():
+        if not request.is_secure:
+            abort(400, "This console requires HTTPS.")
+        if request.endpoint == "static":
+            return
+        token = session.get("sid")
+        g.user = state.user_for_session(token) if token else None
+        if request.method == "POST":
+            expected = session.get("csrf")
+            submitted = request.form.get("csrf_token", "")
+            if not expected or not submitted.isascii() or not secrets.compare_digest(expected, submitted):
+                state.audit("web", "csrf", "denied", g.user["username"] if g.user else "anonymous")
+                abort(403, "Invalid form token. Reload the console before trying again.")
+
+    @app.context_processor
+    def page_identity():
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(32)
+        return dict(user=g.user, csrf_token=session["csrf"])
+
+    @app.after_request
+    def protect_response(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.errorhandler(sqlite3.Error)
+    def database_unavailable(exc):
+        app.logger.error("Lab database unavailable: %s", exc)
+        return "Lab database unavailable. No automatic retry; check the ledger before resubmitting.", 503
+
+    def require_role(*roles):
+        def decorate(view):
+            @wraps(view)
+            def authorized(*args, **kwargs):
+                if not g.user:
+                    if request.endpoint == "telemetry":
+                        return jsonify(error="Session expired. Sign in again."), 401
+                    if request.method in ("GET", "HEAD"):
+                        return redirect(url_for("login"))
+                    state.audit("web", request.endpoint, "denied", "anonymous", detail="No active session")
+                    abort(401, "Sign in to continue.")
+                if roles and g.user["role"] not in roles:
+                    state.audit("web", request.endpoint, "denied", g.user["username"], detail="Role not permitted")
+                    abort(403, "Your role cannot perform this action.")
+                return view(*args, **kwargs)
+            return authorized
+        return decorate
+
+    @app.route("/login", methods=("GET", "POST"))
+    def login():
+        if g.user:
+            return redirect(url_for("admin"))
+        if request.method != "POST":
+            return render_template("login.html")
+
+        now = time.monotonic()
+        with login_lock:
+            while attempts and attempts[0] <= now - 60:
+                attempts.popleft()
+            if len(attempts) >= 10:
+                retry_after = max(1, int(attempts[0] + 61 - now))
+            elif password_workers.acquire(blocking=False):
+                attempts.append(now)
+                retry_after = 0
+            else:
+                retry_after = 1
+        if retry_after:
+            flash("Sign-in is rate limited. Wait before trying again.", "warning")
+            return render_template("login.html"), 429, {"Retry-After": str(retry_after)}
+
+        try:
+            username = request.form.get("username", "").strip().lower()
+            password = request.form.get("password", "")
+            account = state.get_user(username) if USERNAME.fullmatch(username) else None
+            stored = account["password_hash"] if account else dummy_hash
+            matched = check_password_hash(stored, password) if 14 <= len(password) <= 128 else False
+            token = state.new_session(username, stored) if account and matched else None
+        finally:
+            password_workers.release()
+        if not token:
+            state.audit("web", "login", "denied", "anonymous", detail=f"Invalid sign-in; peer={request.remote_addr}")
+            flash("Invalid username or password.", "error")
+            return render_template("login.html"), 401
+
+        state.audit("web", "login", "success", username)
+        session.clear()
+        session.permanent = True
+        session["sid"] = token
+        return redirect(url_for("admin"), code=303)
+
+    @app.post("/logout")
+    def logout():
+        if session.get("sid"):
+            state.end_session(session["sid"])
+        if g.user:
+            state.audit("web", "logout", "success", g.user["username"])
+        session.clear()
+        return redirect(url_for("login"), code=303)
+
+    @app.get("/")
+    def index():
+        return redirect(url_for("admin"))
+
+    @app.get("/admin")
+    @require_role()
+    def admin():
+        asset = request.args.get("asset", "PLC-01")
+        if asset not in PLCS:
+            abort(404)
+        role = g.user["role"]
+        return render_template(
+            "admin.html", asset=asset, assets=PLCS, writable=WRITABLE.get(asset),
+            changes=state.changes(None if role == "engineer" else g.user["username"]) if role != "viewer" else [],
+            events=state.events() if role == "engineer" else [], modbus_port=modbus_port,
+        )
+
+    async def read_points(asset):
+        client = modbus_client(asset, "hmi", read_tls, modbus_port)
+        try:
+            if not await client.connect():
+                raise DeviceUnavailable()
+            count = len(PLCS[asset]["points"])
+            reply = await client.read_holding_registers(1, count=count, device_id=UNIT_ID)
+            if reply.isError() or len(reply.registers) != count:
+                raise DeviceUnavailable()
+            return reply.registers
+        finally:
+            await client.aclose()
+
+    @app.get("/api/telemetry/<asset>")
+    @require_role()
+    def telemetry(asset):
+        if asset not in PLCS:
+            abort(404)
+        try:
+            values = asyncio.run(read_points(asset))
+        except (DeviceUnavailable, ModbusException, OSError):
+            return jsonify(error="No current sample from this PLC."), 503
+        return jsonify(registers=values, sampled_at=datetime.now(UTC).isoformat(timespec="seconds"))
+
+    def back_to_console():
+        asset = request.form.get("asset")
+        return redirect(url_for("admin", asset=asset if asset in PLCS else None), code=303)
+
+    @app.post("/changes")
+    @require_role("operator")
+    def new_change():
+        who, asset = g.user["username"], request.form.get("asset", "")
+        value, reason = request.form.get("value", ""), request.form.get("reason", "").strip()
+        try:
+            point = WRITABLE.get(asset)
+            if not point:
+                raise Conflict("This asset has no writable point.")
+            address, low, high = point
+            if not (1 <= len(value) <= 5 and value.isascii() and value.isdecimal() and low <= int(value) <= high):
+                raise Conflict(f"Enter a whole number between {low} and {high}.")
+            if not 8 <= len(reason) <= 120 or not reason.isprintable():
+                raise Conflict("Enter a ticket or reason of 8 to 120 printable characters.")
+            change_id = state.request_change(who, asset, address, int(value), reason)
+        except Conflict as exc:
+            state.audit("web", "request", "denied", who, asset if asset in PLCS else "", str(exc))
+            flash(str(exc), "error")
+        else:
+            flash(f"Change #{change_id} queued for engineering review. No command sent.", "success")
+        return back_to_console()
+
+    def review(change_id, action):
+        who = g.user["username"]
+        try:
+            if action == "approve":
+                state.approve_change(change_id, who)
+                flash(f"Change #{change_id} approved for five minutes. No command sent.", "success")
+            else:
+                state.revoke_change(change_id, who)
+                flash(f"Change #{change_id} withdrawn.", "success")
+        except Conflict as exc:
+            state.audit("web", action, "denied", who, detail=f"Change #{change_id}: {exc}")
+            flash(str(exc), "error")
+        return back_to_console()
+
+    @app.post("/changes/<int:change_id>/approve")
+    @require_role("engineer")
+    def approve_change(change_id):
+        return review(change_id, "approve")
+
+    @app.post("/changes/<int:change_id>/revoke")
+    @require_role("engineer")
+    def revoke_change(change_id):
+        return review(change_id, "revoke")
+
+    async def send_change(change_id, who, change):
+        client = modbus_client(change["asset"], "hmi-control", control_tls, modbus_port)
+        try:
+            if not await client.connect() or not client.ctx.transport:
+                raise DeviceUnavailable()
+            port = client.ctx.transport.get_extra_info("sockname")[1]
+            state.dispatch_change(change_id, who, port)
+            try:
+                reply = await client.write_register(change["address"], change["value"], device_id=UNIT_ID)
+                if not reply.isError() and reply.address == change["address"] and reply.registers == [change["value"]]:
+                    return True
+            except (ModbusException, OSError):
+                pass
+            state.fail_dispatch(change_id, who)
+            return False
+        finally:
+            await client.aclose()
+
+    @app.post("/changes/<int:change_id>/execute")
+    @require_role("operator")
+    def execute_change(change_id):
+        who = g.user["username"]
+        try:
+            change = state.preview_change(change_id, who)
+            point = WRITABLE.get(change["asset"])
+            if not point or change["address"] != point[0] or not point[1] <= change["value"] <= point[2]:
+                raise Conflict("The approved point no longer matches conduit policy.")
+            if asyncio.run(send_change(change_id, who, change)):
+                flash(f"Change #{change_id} applied. Verify the setpoint in telemetry.", "success")
+            else:
+                flash(f"Change #{change_id} has no confirmed response. Check the change status and the live register. Do not retry blindly.", "warning")
+        except DeviceUnavailable:
+            state.audit("web", "execute", "unavailable", who, change["asset"], f"Change #{change_id}: no command sent")
+            flash("Cannot connect to the PLC. No command sent.", "warning")
+        except Conflict as exc:
+            state.audit("web", "execute", "denied", who, detail=f"Change #{change_id}: {exc}")
+            flash(str(exc), "error")
+        return back_to_console()
+
+    return app
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--port", type=int, default=WEB_PORT, help="HTTPS port (default: %(default)s)")
+    ap.add_argument("--modbus-port", type=int, default=PORT)
+    args = ap.parse_args()
+    if not all(1024 <= port <= 65535 for port in (args.port, args.modbus_port)):
+        ap.error("ports must be between 1024 and 65535")
+    try:
+        root = runtime_dir()
+        app = create_app(root, args.modbus_port)
+        tls = server_context(root, "HMI-WEB")
+        app.run(host=WEB_HOST, port=args.port, ssl_context=tls, debug=False, use_reloader=False, load_dotenv=False)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        ap.exit(1, f"HMI console: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
