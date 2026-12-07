@@ -31,6 +31,9 @@
               <button class="button button--station" type="submit">Sign out</button>
             </form>
             <button class="button button--station" id="theme-toggle" type="button" aria-pressed="false">Dark theme</button>
+            {% if user.role == 'soc' %}
+            <a class="button button--station" href="{{ url_for('soc_dashboard') }}">SOC Console</a>
+            {% endif %}
           </div>
         {% endif %}
       </div>

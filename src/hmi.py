@@ -139,8 +139,11 @@ def create_app(root, modbus_port=PORT):
             totp_code = request.form.get("totp_code", "").strip()
 
             # If a previous step already verified the password (stored in session),
-            # we are at the TOTP challenge step.
+            # we are at the challenge step. The challenge can be either:
+            # - regular TOTP from the user's own app (pending_totp_user)
+            # - SOC-generated temp code (pending_temp_user)
             pending_user = session.get("pending_totp_user")
+            pending_temp = session.get("pending_temp_user")
             if pending_user and pending_user == username:
                 account = state.get_user(username)
                 if not account:
@@ -154,6 +157,25 @@ def create_app(root, modbus_port=PORT):
                     flash("Invalid authentication code.", "error")
                     return render_template("login.html", totp_required=True, username=username), 401
                 session.pop("pending_totp_user", None)
+                token = state.new_session(username, account["password_hash"])
+                state.audit("web", "login", "success", username)
+                session.clear()
+                session.permanent = True
+                session["sid"] = token
+                return redirect(url_for("admin"), code=303)
+
+            if pending_temp and pending_temp == username:
+                account = state.get_user(username)
+                if not account:
+                    session.pop("pending_temp_user", None)
+                    state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
+                    flash("Invalid username or password.", "error")
+                    return render_template("login.html", totp_required=True, username=username), 401
+                if not verify_temp_code(username, totp_code):
+                    state.audit("web", "login", "denied", username, detail="Invalid SOC temporary code; peer=%s" % request.remote_addr)
+                    flash("Invalid authentication code.", "error")
+                    return render_template("login.html", totp_required=True, username=username), 401
+                session.pop("pending_temp_user", None)
                 token = state.new_session(username, account["password_hash"])
                 state.audit("web", "login", "success", username)
                 session.clear()
@@ -328,6 +350,40 @@ def create_app(root, modbus_port=PORT):
             state.audit("web", "execute", "denied", who, detail=f"Change #{change_id}: {exc}")
             flash(str(exc), "error")
         return back_to_console()
+
+    # --- SOC (Security Operations Center) routes --------------------------
+
+    @app.route("/soc", methods=["GET"])
+    @require_role("soc")
+    def soc_dashboard():
+        users = state.get_all_users()
+        alerts = state.get_detection_alerts(limit=50)
+        events = state.events(limit=50)
+        return render_template(
+            "soc.html", users=users, alerts=alerts, events=events
+        )
+
+    @app.route("/soc/generate-code", methods=["POST"])
+    @require_role("soc")
+    def soc_generate_code():
+        who = g.user["username"]
+        target = request.form.get("target_user", "").strip().lower()
+        source_ip = request.remote_addr or "unknown"
+        source_port = int(request.form.get("source_port", "0") or 0)
+        try:
+            code, code_length = state.generate_temp_code_for_user(
+                target, who, source_ip, source_port
+            )
+            session["pending_temp_user"] = target
+            flash(
+                f"Temporary {code_length}-digit code generated for {target}. "
+                f"Share it securely with the user. Code expires in 5 minutes.",
+                "success",
+            )
+        except Conflict as exc:
+            state.audit("web", "soc_code_gen", "denied", who, target, str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("soc_dashboard"))
 
     return app
 

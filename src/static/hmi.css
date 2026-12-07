@@ -566,3 +566,53 @@ table { width: 100%; border-collapse: collapse; }
   .queue-entry { grid-template-columns: minmax(0, 1fr); }
   .points th, .points td { padding-inline: 0.38rem; }
 }
+
+/* SOC dashboard styles */
+.soc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.soc-card {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  padding: var(--panel-pad);
+}
+
+.soc-card h3 {
+  margin-top: 0;
+  margin-bottom: 0.75rem;
+  font-size: 1.1rem;
+  color: var(--accent-dark);
+}
+
+.soc-card .field {
+  margin-bottom: 0.75rem;
+}
+
+.soc-card .field label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 650;
+  font-size: 0.875rem;
+}
+
+.soc-card .field input {
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.47rem 0.6rem;
+  border: 1px solid #9ba9a0;
+  border-radius: 3px;
+  background: white;
+  color: var(--ink);
+  font: 400 1rem/1.25 system-ui, sans-serif;
+}
+
+.soc-card .field small {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}

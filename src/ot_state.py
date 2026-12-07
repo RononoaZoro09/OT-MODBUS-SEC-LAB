@@ -48,12 +48,12 @@ class Conflict(Exception):
     """A state transition was rejected by a business rule."""
 
 
-_ROLES = ("viewer", "operator", "engineer")
+_ROLES = ("viewer", "operator", "engineer", "soc")
 _ACTIVE = "state IN ('pending', 'approved', 'dispatching')"
 _SCHEMA = f"""
 CREATE TABLE users (
     username TEXT PRIMARY KEY NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'engineer')),
+    role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'engineer', 'soc')),
     password_hash TEXT NOT NULL,
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     totp_secret TEXT
@@ -97,6 +97,11 @@ CREATE TABLE events (
     actor TEXT NOT NULL,
     asset TEXT NOT NULL,
     detail TEXT NOT NULL
+);
+CREATE TABLE temp_codes (
+    username TEXT PRIMARY KEY NOT NULL,
+    code TEXT NOT NULL,
+    expires_at REAL NOT NULL
 );
 PRAGMA user_version = 1;
 """
@@ -213,6 +218,16 @@ class State:
             cols = [row[1] for row in db.execute("PRAGMA table_info(users)")]
             if "totp_secret" not in cols:
                 db.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
+            # Migration: add temp_codes table for SOC-generated MFA codes.
+            tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            if "temp_codes" not in tables:
+                db.execute(
+                    """CREATE TABLE temp_codes (
+                        username TEXT PRIMARY KEY NOT NULL,
+                        code TEXT NOT NULL,
+                        expires_at REAL NOT NULL
+                    )"""
+                )
 
     @classmethod
     def initialize(cls, root):
@@ -287,6 +302,159 @@ class State:
                 (username,),
             ).fetchone()
         return row["totp_secret"] if row is not None else None
+
+    # --- SOC (Security Operations Center) methods --------------------------
+
+    def is_peer_legitimate(self, source_ip, source_port):
+        """Check if a peer requesting SOC-assisted MFA is legitimate.
+
+        Factors checked:
+        - Source IP must come from the Z2 SCADA network (10.30.0.0/24).
+        - Source port must be a valid ephemeral port (1024-65535).
+        - Time must be within business hours (06:00-22:00 UTC).
+        - Source port must not be a privileged port (< 1024).
+        """
+        import ipaddress
+
+        try:
+            ip = ipaddress.ip_address(source_ip)
+        except ValueError:
+            return False, "Invalid source IP address."
+
+        if not ip.is_private:
+            return False, "Source IP must be a private (RFC1918) address."
+
+        # Z2 SCADA subnet check.
+        z2 = ipaddress.ip_network("10.30.0.0/24")
+        if ip not in z2:
+            return False, "Source IP must be in Z2 SCADA subnet (10.30.0.0/24)."
+
+        if not (1024 <= source_port <= 65535):
+            return False, "Source port must be in ephemeral range (1024-65535)."
+
+        now = time.time()
+        hour = time.gmtime(now).tm_hour
+        if hour < 6 or hour >= 22:
+            return False, "SOC code generation is restricted to business hours (06:00-22:00 UTC)."
+
+        return True, "Peer legitimate."
+
+    def _count_soc_code_gens(self, soc_username, hour_start):
+        with self._connection() as db:
+            row = db.execute(
+                """SELECT count(*) FROM events
+                WHERE actor = ? AND action = 'soc_code_gen' AND timestamp >= ?""",
+                (soc_username, hour_start),
+            ).fetchone()
+        return row[0] if row else 0
+
+    def _audit_soc(self, db, action, outcome, actor, asset="", detail=""):
+        _audit(db, "soc", action, outcome, actor, asset, detail)
+
+    def generate_temp_code_for_user(self, target_username, requesting_soc,
+                                    source_ip, source_port):
+        """Generate a temporary MFA code for another user.
+
+        Peer legitimacy is checked before any code is generated.
+        Operator accounts get a 6-digit code; engineer accounts get an 8-digit code.
+        Returns (code, code_length) or raises Conflict.
+        """
+        ok, reason = self.is_peer_legitimate(source_ip, source_port)
+        if not ok:
+            with self._connection(write=True) as db:
+                self._audit_soc(db, "code_gen", "denied", requesting_soc, target_username,
+                               f"peer_illegitimate: {reason}; source_ip={source_ip}; source_port={source_port}")
+            raise Conflict(f"Peer not legitimate: {reason}")
+
+        now = time.time()
+        hour_start = now - (now % 3600)
+        if self._count_soc_code_gens(requesting_soc, hour_start) >= 5:
+            with self._connection(write=True) as db:
+                self._audit_soc(db, "code_gen", "denied", requesting_soc, target_username,
+                               "rate_limited")
+            raise Conflict("Rate limit exceeded: max 5 code generations per hour.")
+
+        target = self.get_user(target_username)
+        if target is None:
+            raise Conflict(f"Target user {target_username!r} does not exist or is disabled.")
+
+        secret = self.get_totp_secret(target_username)
+        if not secret:
+            raise Conflict(f"Target user {target_username!r} has no TOTP enrolled.")
+
+        # Engineer gets 8 digits, everyone else gets 6.
+        code_length = 8 if target["role"] == "engineer" else 6
+        import random
+        code = random.randint(0, 10**code_length - 1)
+        code_str = f"{code:0{code_length}d}"
+
+        # Store the temporary code with a short expiry (5 minutes).
+        self._store_temp_code(target_username, code_str, now + 300)
+
+        with self._connection(write=True) as db:
+            self._audit_soc(db, "code_gen", "success", requesting_soc, target_username,
+                           f"code_length={code_length}; source_ip={source_ip}; source_port={source_port}")
+        return code_str, code_length
+
+    def _store_temp_code(self, username, code, expires_at):
+        with self._connection(write=True) as db:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS temp_codes (
+                    username TEXT PRIMARY KEY NOT NULL,
+                    code TEXT NOT NULL,
+                    expires_at REAL NOT NULL
+                )"""
+            )
+            db.execute(
+                """INSERT INTO temp_codes (username, code, expires_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT (username) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at""",
+                (username, code, expires_at),
+            )
+
+    def verify_temp_code(self, username, code):
+        """Verify and consume a temporary SOC-generated code."""
+        with self._connection(write=True) as db:
+            row = db.execute(
+                "SELECT code, expires_at FROM temp_codes WHERE username = ?",
+                (username,),
+            ).fetchone()
+            if row is None:
+                return False
+            if time.time() > row["expires_at"]:
+                db.execute("DELETE FROM temp_codes WHERE username = ?", (username,))
+                return False
+            if row["code"] != code:
+                return False
+            db.execute("DELETE FROM temp_codes WHERE username = ?", (username,))
+            return True
+
+    def get_all_users(self):
+        """SOC-only: list all users with their roles and MFA status."""
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT username, role, enabled, totp_secret IS NOT NULL AS has_mfa "
+                "FROM users ORDER BY username"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_detection_alerts(self, limit=50):
+        """SOC-only: recent detection alerts from the audit ledger.
+
+        Flags potential anomalies:
+        - Denied Modbus requests
+        - Denied login attempts
+        - SOC code generation events
+        """
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT timestamp, layer, action, outcome, actor, asset, detail
+                FROM events
+                WHERE outcome = 'denied'
+                ORDER BY id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_user(self, username):
         with self._connection() as db:

@@ -266,6 +266,7 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
 |------|----------|-----------------|--------------------|
 | Operator | `operator` | View PLC telemetry; request setpoint changes; execute approved changes you requested; view your own change queue | Approve your own requests; approve another operator's requests; execute changes you didn't request; view other operators' requests; view audit events; read SIS-01 |
 | Engineer | `engineer` | View all change requests; approve or revoke pending/approved dispatches; view the full audit events ledger | Execute changes; request changes; approve a change you requested yourself |
+| SOC | `soc` | View all users and their MFA status; generate temporary MFA codes for operator (6-digit) and engineer (8-digit) accounts; view detection alerts and full audit ledger | Execute changes; request changes; approve or revoke dispatches |
 
 ### Operator workflow
 
@@ -284,6 +285,23 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
 3. Verify each request. Match the change number, requester, asset, wire address, exact value, and ticket reason against your change ticket.
 4. Approve for 5 minutes or Revoke. Approval sends no command and cannot change the requested value. Revocation withdraws the request immediately.
 5. View audit events. See every request, approval, denial, and applied setpoint with actor, asset, timestamp, and detail.
+
+### SOC workflow
+
+1. Sign in as `soc`.
+2. Open the **SOC Console** from the top navigation bar.
+3. Review all users — see who has MFA enrolled and who doesn't.
+4. Review detection alerts — denied Modbus requests, failed logins, and SOC code generation events.
+5. Generate temporary MFA codes — when an operator or engineer needs access but can't use their authenticator app, the SOC generates a time-limited code:
+   - **Operator**: 6-digit code
+   - **Engineer**: 8-digit code
+   - Codes expire in 5 minutes and can only be used once
+6. Before generating any code, the SOC enforces peer legitimacy checks:
+   - Source IP must be in the Z2 SCADA subnet (10.30.0.0/24)
+   - Source port must be an ephemeral port (1024-65535)
+   - Request must be during business hours (06:00-22:00 UTC)
+   - Target user must exist, be enabled, and have TOTP enrolled
+   - Rate limit: max 5 code generations per SOC per hour
 
 ### Segregation of duties
 

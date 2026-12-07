@@ -1,0 +1,138 @@
+{% extends 'base.html' %}
+
+{% block title %}SOC Dashboard{% endblock %}
+{% block main_class %}soc{% endblock %}
+
+{% block content %}
+  <section class="panel" aria-labelledby="soc-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Security Operations Center</p>
+        <h1 id="soc-title">SOC Console</h1>
+      </div>
+      <span class="badge">SOC Role</span>
+    </div>
+
+    <div class="panel-body">
+      <p class="section-note">SOC has broad oversight: user management, MFA code generation, and detection alerts.</p>
+
+      <div class="soc-grid">
+        <div class="soc-card">
+          <h3>User Management</h3>
+          <table class="audit-table" style="min-width: 100%;">
+            <thead>
+              <tr>
+                <th scope="col">Username</th>
+                <th scope="col">Role</th>
+                <th scope="col">MFA</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for u in users %}
+              <tr>
+                <td class="mono">{{ u.username }}</td>
+                <td>{{ u.role }}</td>
+                <td>{{ 'Yes' if u.has_mfa else 'No' }}</td>
+                <td>{{ 'Enabled' if u.enabled else 'Disabled' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="soc-card">
+          <h3>Generate Temporary MFA Code</h3>
+          <form method="post" action="{{ url_for('soc_generate_code') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+              <label for="target_user">Target user</label>
+              <input id="target_user" name="target_user" type="text" required placeholder="operator">
+            </div>
+            <div class="field">
+              <label for="source_port">Your source port</label>
+              <input id="source_port" name="source_port" type="number" required placeholder="e.g. 49152">
+              <small>Found in your connection details.</small>
+            </div>
+            <button class="button button--primary" type="submit">Generate Code</button>
+          </form>
+          <p class="section-note">Operator accounts receive a 6-digit code. Engineer accounts receive an 8-digit code. Codes expire in 5 minutes.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {% if alerts %}
+  <section class="panel" aria-labelledby="alerts-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Detection Alerts</p>
+        <h2 id="alerts-title">Denied Events</h2>
+      </div>
+    </div>
+    <div class="table-scroll" role="region" aria-label="Detection alerts table">
+      <table class="audit-table">
+        <thead>
+          <tr>
+            <th scope="col">Time (UTC)</th>
+            <th scope="col">Layer / action</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Actor</th>
+            <th scope="col">Asset</th>
+            <th scope="col">Detail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for alert in alerts %}
+          <tr class="audit-row--denied">
+            <td>{{ alert.timestamp }}</td>
+            <td><span class="audit-layer">{{ alert.layer }}</span> {{ alert.action }}</td>
+            <td>{{ alert.outcome }}</td>
+            <td>{{ alert.actor or 'Not recorded' }}</td>
+            <td class="mono">{{ alert.asset or 'Not recorded' }}</td>
+            <td>{{ alert.detail }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if events %}
+  <section class="panel" aria-labelledby="audit-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Audit Ledger</p>
+        <h2 id="audit-title">Recent Events</h2>
+      </div>
+    </div>
+    <div class="table-scroll" role="region" aria-label="Audit event table">
+      <table class="audit-table">
+        <thead>
+          <tr>
+            <th scope="col">Time (UTC)</th>
+            <th scope="col">Layer / action</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Actor</th>
+            <th scope="col">Asset</th>
+            <th scope="col">Detail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for event in events %}
+          <tr {% if event.outcome == 'denied' %}class="audit-row--denied"{% endif %}>
+            <td>{{ event.timestamp }}</td>
+            <td><span class="audit-layer">{{ event.layer }}</span> {{ event.action }}</td>
+            <td>{{ event.outcome }}</td>
+            <td>{{ event.actor or 'Not recorded' }}</td>
+            <td class="mono">{{ event.asset or 'Not recorded' }}</td>
+            <td>{{ event.detail }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+{% endblock %}

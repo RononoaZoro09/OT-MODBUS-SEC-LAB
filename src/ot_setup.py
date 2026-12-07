@@ -42,7 +42,7 @@ def main():
     commands.add_parser("init", help="create a new runtime, TLS identities and ledger")
     user = commands.add_parser("set-user", help="add a user or reset their role and password")
     user.add_argument("username")
-    user.add_argument("--role", required=True, choices=("viewer", "operator", "engineer"))
+    user.add_argument("--role", required=True, choices=("viewer", "operator", "engineer", "soc"))
     user.add_argument("--password", help="non-interactive password (for scripts/containers)")
     disable = commands.add_parser("disable-user", help="disable a user and withdraw active changes")
     disable.add_argument("username")
