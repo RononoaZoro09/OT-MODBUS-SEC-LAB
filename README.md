@@ -209,20 +209,28 @@ cp .env.example .env
 # Edit .env with your preferred passwords
 ```
 
-**Optional MFA enrollment:** After the lab is initialized, enroll TOTP for any account:
+**Optional MFA enrollment:** After the lab is running, enroll TOTP for any account:
 
+Using the CLI command:
 ```bash
-docker compose exec -T init python -c "
+docker compose exec -T hmi python src/ot_setup.py set-totp operator
+```
+
+Or manually generate a secret:
+```bash
+docker compose exec -T hmi python -c "
 from ot_state import State, generate_totp_secret
 from ot_pki import runtime_dir
 root = runtime_dir()
 state = State(root)
 secret = generate_totp_secret()
 state.set_totp_secret('operator', secret)
-print(f'TOTP secret for operator: {secret}')
+print('TOTP secret: ' + secret)
 print('Add this secret to your authenticator app (Google Authenticator, Authy, etc.)')
 "
 ```
+
+When TOTP is enrolled, the HMI login page will ask for a 6-digit code after you enter your password. Without the code, access is denied even with a correct password.
 
 ### 2. Start the lab
 
