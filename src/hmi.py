@@ -359,7 +359,7 @@ def create_app(root, modbus_port=PORT):
                 target, who, source_ip, source_port
             )
             flash(
-                f"Temporary {code_length}-digit code generated for {target}. "
+                f"Temporary {code_length}-digit code for {target}: <strong>{code}</strong>. "
                 f"Share it securely with the user. Code expires in 5 minutes.",
                 "success",
             )
