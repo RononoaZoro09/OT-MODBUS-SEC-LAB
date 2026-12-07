@@ -303,6 +303,18 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
    - Target user must exist, be enabled, and have TOTP enrolled
    - Rate limit: max 5 code generations per SOC per hour
 
+### Engineer user management
+
+1. Sign in as `engineer`.
+2. Click **User Management** in the top navigation bar.
+3. View all accounts — see username, role, MFA enrollment status, and enabled/disabled status.
+4. Create new operator or viewer accounts:
+   - Enter a username (3..32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter).
+   - Enter a password (14 to 128 characters).
+   - Select role: operator or viewer (engineers cannot create engineer or SOC accounts).
+   - Click **Create Account**.
+5. Passwords are hashed with scrypt and stored in the SQLite ledger. Password hashes are never displayed or transmitted in plain text.
+
 ### Segregation of duties
 
 One person cannot request and approve the same change:
