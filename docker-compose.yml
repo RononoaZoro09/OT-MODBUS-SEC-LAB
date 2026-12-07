@@ -4,7 +4,8 @@ services:
     command: >
       sh -c "python src/ot_setup.py init &&
              python src/ot_setup.py set-user operator --role operator --password ${OT_OPERATOR_PASSWORD:-LabOperatorPass14!} &&
-             python src/ot_setup.py set-user engineer --role engineer --password ${OT_ENGINEER_PASSWORD:-LabEngineerPass14!}"
+             python src/ot_setup.py set-user engineer --role engineer --password ${OT_ENGINEER_PASSWORD:-LabEngineerPass14!} &&
+             python src/ot_setup.py set-user soc --role soc --password ${OT_SOC_PASSWORD:-SocPass1234567890}"
     volumes:
       - ot-lab:/app/.ot-lab
     environment:
