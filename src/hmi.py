@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -367,6 +368,41 @@ def create_app(root, modbus_port=PORT):
             state.audit("web", "soc_code_gen", "denied", who, target, str(exc))
             flash(str(exc), "error")
         return redirect(url_for("soc_dashboard"))
+
+    # --- Engineer user management routes ------------------------------
+
+    @app.route("/users", methods=["GET"])
+    @require_role("engineer")
+    def users_dashboard():
+        users = state.get_all_users()
+        return render_template("users.html", users=users)
+
+    @app.route("/users/create", methods=["POST"])
+    @require_role("engineer")
+    def users_create():
+        who = g.user["username"]
+        username = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "operator")
+
+        if not USERNAME.fullmatch(username):
+            flash("Invalid username. Use lowercase letters, digits, underscores or hyphens, starting with a letter.", "error")
+            return redirect(url_for("users_dashboard"))
+        if not 14 <= len(password) <= 128:
+            flash("Password must be 14 to 128 characters.", "error")
+            return redirect(url_for("users_dashboard"))
+        if role not in ("operator", "viewer"):
+            flash("Engineers can only create operator or viewer accounts.", "error")
+            return redirect(url_for("users_dashboard"))
+
+        try:
+            password_hash = generate_password_hash(password, method=PASSWORD_METHOD)
+            state.set_user(username, role, password_hash, created_by=who)
+            flash(f"Account {username} ({role}) created successfully.", "success")
+        except Conflict as exc:
+            state.audit("web", "user_create", "denied", who, username, str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("users_dashboard"))
 
     return app
 

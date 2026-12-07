@@ -268,11 +268,20 @@ class State:
             ).fetchall()
         return [{**row, "timestamp": _utc(row["timestamp"])} for row in rows]
 
-    def set_user(self, username, role, password_hash):
+    def set_user(self, username, role, password_hash, created_by=None):
         if role not in _ROLES:
-            raise Conflict("Role must be viewer, operator, or engineer.")
+            raise Conflict("Role must be viewer, operator, engineer, or soc.")
         if not isinstance(username, str) or not username or not isinstance(password_hash, str) or not password_hash:
             raise Conflict("A username and password hash are required.")
+        # Engineer-created accounts are limited to operator/viewer to prevent privilege escalation.
+        if created_by is not None:
+            creator = self.get_user(created_by)
+            if creator is None:
+                raise Conflict("Creator account does not exist.")
+            if creator["role"] == "engineer" and role not in ("operator", "viewer"):
+                raise Conflict("Engineers can only create operator or viewer accounts.")
+            if creator["role"] not in ("engineer", "soc") and created_by != "init":
+                raise Conflict("Only engineers and SOC can create accounts.")
         with self._connection(write=True) as db:
             db.execute(
                 """INSERT INTO users (username, role, password_hash, enabled) VALUES (?, ?, ?, 1)
@@ -281,7 +290,7 @@ class State:
                 (username, role, password_hash),
             )
             _invalidate_user(db, username)
-            _audit(db, "local", "set_user", "success", "local-admin", detail=f"username={username!r} role={role}")
+            _audit(db, "local", "set_user", "success", created_by or "local-admin", detail=f"username={username!r} role={role} created_by={created_by}")
 
     def set_totp_secret(self, username, secret):
         """Store a TOTP secret for MFA enrollment."""

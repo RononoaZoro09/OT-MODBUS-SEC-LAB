@@ -34,6 +34,9 @@
             {% if user.role == 'soc' %}
             <a class="button button--station" href="{{ url_for('soc_dashboard') }}">SOC Console</a>
             {% endif %}
+            {% if user.role == 'engineer' %}
+            <a class="button button--station" href="{{ url_for('users_dashboard') }}">User Management</a>
+            {% endif %}
           </div>
         {% endif %}
       </div>

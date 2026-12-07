@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+
+{% block title %}User Management{% endblock %}
+{% block main_class %}users{% endblock %}
+
+{% block content %}
+  <section class="panel" aria-labelledby="users-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Account Management</p>
+        <h1 id="users-title">User Accounts</h1>
+      </div>
+      <span class="badge">Engineer Role</span>
+    </div>
+
+    <div class="panel-body">
+      <p class="section-note">Engineers can create operator and viewer accounts. SOC accounts can only be created via the lab setup script.</p>
+
+      <div class="soc-grid">
+        <div class="soc-card">
+          <h3>Create Account</h3>
+          <form method="post" action="{{ url_for('users_create') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+              <label for="username">Username</label>
+              <input id="username" name="username" type="text" required placeholder="jdoe" maxlength="32">
+              <small>3..32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter.</small>
+            </div>
+            <div class="field">
+              <label for="password">Password</label>
+              <input id="password" name="password" type="password" required placeholder="••••••••••••••">
+              <small>14 to 128 characters.</small>
+            </div>
+            <div class="field">
+              <label for="role">Role</label>
+              <select id="role" name="role" required>
+                <option value="operator">Operator</option>
+                <option value="viewer">Viewer</option>
+              </select>
+              <small>Engineers can only create operator or viewer accounts.</small>
+            </div>
+            <button class="button button--primary" type="submit">Create Account</button>
+          </form>
+        </div>
+
+        <div class="soc-card">
+          <h3>Existing Accounts</h3>
+          <table class="audit-table" style="min-width: 100%;">
+            <thead>
+              <tr>
+                <th scope="col">Username</th>
+                <th scope="col">Role</th>
+                <th scope="col">MFA</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for u in users %}
+              <tr>
+                <td class="mono">{{ u.username }}</td>
+                <td>{{ u.role }}</td>
+                <td>{{ 'Yes' if u.has_mfa else 'No' }}</td>
+                <td>{{ 'Enabled' if u.enabled else 'Disabled' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+{% endblock %}
