@@ -211,24 +211,32 @@ cp .env.example .env
 
 **Optional MFA enrollment:** After the lab is running, enroll TOTP for any account:
 
-Using the CLI command:
 ```bash
-docker compose exec -T hmi python src/ot_setup.py set-totp operator
+./gensecret operator
 ```
 
-Or manually generate a secret:
+This prints a base32 secret. Add it to your authenticator app (Google Authenticator, Authy, etc.).
+
+**Generate a login code:**
+
 ```bash
-docker compose exec -T hmi python -c "
-from ot_state import State, generate_totp_secret
-from ot_pki import runtime_dir
-root = runtime_dir()
-state = State(root)
-secret = generate_totp_secret()
-state.set_totp_secret('operator', secret)
-print('TOTP secret: ' + secret)
-print('Add this secret to your authenticator app (Google Authenticator, Authy, etc.)')
-"
+./getcode EPL4XV5UT42NWKHSTOXQM6UMPY======
 ```
+
+Output: `Your code: 246304` — enter this on the HMI login page after your password.
+
+The code changes every 30 seconds. Without it, access is denied even with a correct password.
+
+### Shell aliases
+
+Add these to your `~/.bashrc` or `~/.zshrc` for even shorter commands:
+
+```bash
+alias gensecret='docker compose exec -T hmi python src/ot_setup.py set-totp'
+alias getcode='python3 -c "import base64,struct,hmac,hashlib,time; secret=\"$1\"; key=base64.b32decode(secret.upper()+\"=\"*((8-len(secret))%8)); msg=struct.pack(\">q\",int(time.time())//30); h=hmac.new(key,msg,hashlib.sha1).digest(); offset=h[-1]&0x0F; code=((h[offset]&0x7F)<<24|(h[offset+1]&0xFF)<<16|(h[offset+2]&0xFF)<<8|(h[offset+3]&0xFF))%1000000; print(\"Your code: {:06d}\".format(code))"'
+```
+
+Or just use the `gensecret` and `getcode` scripts in this folder — they do the same thing without editing your shell config.
 
 When TOTP is enrolled, the HMI login page will ask for a 6-digit code after you enter your password. Without the code, access is denied even with a correct password.
 
