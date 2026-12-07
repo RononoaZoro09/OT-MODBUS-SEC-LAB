@@ -11,7 +11,7 @@ import warnings
 from werkzeug.security import generate_password_hash
 
 from ot_pki import init_pki, runtime_dir, verify_runtime_dir
-from ot_state import Conflict, State
+from ot_state import Conflict, State, generate_totp_secret
 from ot_zone import ASSETS, WORKLOADS
 
 WEB_HOST = os.environ.get("OT_WEB_HOST", "127.0.0.1")
@@ -46,6 +46,9 @@ def main():
     user.add_argument("--password", help="non-interactive password (for scripts/containers)")
     disable = commands.add_parser("disable-user", help="disable a user and withdraw active changes")
     disable.add_argument("username")
+    totp = commands.add_parser("set-totp", help="enroll TOTP multi-factor authentication for a user")
+    totp.add_argument("username")
+    totp.add_argument("--secret", help="TOTP secret (base32). If omitted, a random secret is generated.")
     args = ap.parse_args()
 
     root = runtime_dir()
@@ -61,6 +64,13 @@ def main():
         if args.command == "disable-user":
             state.disable_user(args.username)
             print(f"Disabled {args.username}. Active changes and sessions revoked.")
+            return
+        if args.command == "set-totp":
+            secret = args.secret or generate_totp_secret()
+            state.set_totp_secret(args.username, secret)
+            print(f"TOTP enrolled for {args.username}.")
+            print(f"Secret: {secret}")
+            print("Add this secret to your authenticator app (Google Authenticator, Authy, etc.).")
             return
 
         if args.password:

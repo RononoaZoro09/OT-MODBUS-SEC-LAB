@@ -17,7 +17,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ot_pki import client_context, runtime_dir, server_context, verify_runtime_dir
 from ot_setup import PASSWORD_METHOD, SESSION_KEY, USERNAME, WEB_HOST
-from ot_state import Conflict, State
+from ot_state import Conflict, State, verify_totp
 from ot_zone import ASSETS, PORT, UNIT_ID, WRITABLE, modbus_client
 
 WEB_PORT = 8443
@@ -116,7 +116,7 @@ def create_app(root, modbus_port=PORT):
         if g.user:
             return redirect(url_for("admin"))
         if request.method != "POST":
-            return render_template("login.html")
+            return render_template("login.html", totp_required=False)
 
         now = time.monotonic()
         with login_lock:
@@ -131,21 +131,58 @@ def create_app(root, modbus_port=PORT):
                 retry_after = 1
         if retry_after:
             flash("Sign-in is rate limited. Wait before trying again.", "warning")
-            return render_template("login.html"), 429, {"Retry-After": str(retry_after)}
+            return render_template("login.html", totp_required=False), 429, {"Retry-After": str(retry_after)}
 
         try:
             username = request.form.get("username", "").strip().lower()
             password = request.form.get("password", "")
+            totp_code = request.form.get("totp_code", "").strip()
+
+            # If a previous step already verified the password (stored in session),
+            # we are at the TOTP challenge step.
+            pending_user = session.get("pending_totp_user")
+            if pending_user and pending_user == username:
+                account = state.get_user(username)
+                if not account:
+                    session.pop("pending_totp_user", None)
+                    state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
+                    flash("Invalid username or password.", "error")
+                    return render_template("login.html", totp_required=False), 401
+                secret = state.get_totp_secret(username)
+                if not secret or not verify_totp(totp_code, secret):
+                    state.audit("web", "login", "denied", username, detail="Invalid TOTP code; peer=%s" % request.remote_addr)
+                    flash("Invalid authentication code.", "error")
+                    return render_template("login.html", totp_required=True, username=username), 401
+                session.pop("pending_totp_user", None)
+                token = state.new_session(username, account["password_hash"])
+                state.audit("web", "login", "success", username)
+                session.clear()
+                session.permanent = True
+                session["sid"] = token
+                return redirect(url_for("admin"), code=303)
+
             account = state.get_user(username) if USERNAME.fullmatch(username) else None
             stored = account["password_hash"] if account else dummy_hash
             matched = check_password_hash(stored, password) if 14 <= len(password) <= 128 else False
-            token = state.new_session(username, stored) if account and matched else None
+            if not account or not matched:
+                state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
+                flash("Invalid username or password.", "error")
+                return render_template("login.html", totp_required=False), 401
+
+            # Password correct. If TOTP is enrolled, issue a challenge.
+            secret = state.get_totp_secret(username)
+            if secret:
+                session["pending_totp_user"] = username
+                flash("Enter the authentication code from your app.", "info")
+                return render_template("login.html", totp_required=True, username=username), 200
+
+            token = state.new_session(username, stored)
         finally:
             password_workers.release()
         if not token:
-            state.audit("web", "login", "denied", "anonymous", detail=f"Invalid sign-in; peer={request.remote_addr}")
+            state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
             flash("Invalid username or password.", "error")
-            return render_template("login.html"), 401
+            return render_template("login.html", totp_required=False), 401
 
         state.audit("web", "login", "success", username)
         session.clear()
