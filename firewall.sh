@@ -39,6 +39,12 @@ iptables -A FORWARD -s 10.30.0.0/24 -d 10.60.0.0/24 -p tcp --dport 1502 -j ACCEP
 iptables -A FORWARD -s 10.50.0.0/24 -d 10.30.0.0/24 -p tcp --dport 1502 -j ACCEPT
 iptables -A FORWARD -s 10.30.0.0/24 -d 10.50.0.0/24 -p tcp --dport 1502 -j ACCEPT
 
+# Audit forwarding: all zones → audit logger on Z2 (TCP 9900)
+iptables -A FORWARD -s 10.30.0.0/24 -d 10.30.0.100 -p tcp --dport 9900 -j ACCEPT
+iptables -A FORWARD -s 10.40.0.0/24 -d 10.30.0.100 -p tcp --dport 9900 -j ACCEPT
+iptables -A FORWARD -s 10.50.0.0/24 -d 10.30.0.100 -p tcp --dport 9900 -j ACCEPT
+iptables -A FORWARD -s 10.60.0.0/24 -d 10.30.0.100 -p tcp --dport 9900 -j ACCEPT
+
 # Log and drop everything else between zones
 iptables -A FORWARD -j LOG --log-prefix "FW-DENY: "
 iptables -A FORWARD -j DROP

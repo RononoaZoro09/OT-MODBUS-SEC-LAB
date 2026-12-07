@@ -258,3 +258,60 @@ def load_identities(root):
             raise ValueError(f"{path} contains an unknown or duplicate workload: {name!r}")
         seen.add(name)
     return identities
+
+
+def check_cert_expiry(root, warn_days=7):
+    """Warn if any leaf certificate expires within warn_days."""
+    import ssl as _ssl
+    from datetime import datetime, timezone
+
+    pki = _pki_dir(root)
+    expired = []
+    soon = []
+    import subprocess
+    for path in sorted(pki.glob("client-*.pem")) + sorted(pki.glob("server-*.pem")):
+        try:
+            result = subprocess.run(
+                ["openssl", "x509", "-in", str(path), "-noout", "-enddate"],
+                capture_output=True, text=True, check=True,
+            )
+            enddate = result.stdout.strip().split("=", 1)[1]
+            expiry = datetime.strptime(enddate, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+            delta = expiry - datetime.now(timezone.utc)
+            if delta.days < 0:
+                expired.append((path.name, delta.days))
+            elif delta.days <= warn_days:
+                soon.append((path.name, delta.days))
+        except Exception:
+            continue
+    if expired:
+        print(f"WARNING: Expired certificates: {expired}")
+    if soon:
+        print(f"WARNING: Certificates expiring within {warn_days} days: {soon}")
+
+
+def load_revoked(root):
+    """Load the set of revoked certificate fingerprints from revoked.json."""
+    import json
+    path = _pki_dir(root) / "revoked.json"
+    if not path.exists():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return set(data)
+        if isinstance(data, dict):
+            return set(data.get("revoked", []))
+    except Exception:
+        pass
+    return set()
+
+
+def revoke_workload(root, fingerprint):
+    """Add a certificate fingerprint to the revocation list."""
+    import json
+    path = _pki_dir(root) / "revoked.json"
+    revoked = load_revoked(root)
+    revoked.add(fingerprint.lower())
+    path.write_text(json.dumps({"revoked": sorted(revoked)}, indent=2) + "\n", encoding="utf-8")
+    path.chmod(0o600)

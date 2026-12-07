@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import sqlite3
 
-from ot_pki import runtime_dir, verify_runtime_dir
+from ot_pki import runtime_dir, verify_runtime_dir, check_cert_expiry
 from ot_state import State
 from ot_zone import ASSETS, PORT, WRITABLE, serve
 
@@ -47,6 +47,7 @@ def main():
     try:
         root = runtime_dir()
         verify_runtime_dir(root)
+        check_cert_expiry(root)
         asyncio.run(serve(dict.fromkeys(names), root, State(root), port=args.port, static=args.static))
     except KeyboardInterrupt:
         print()

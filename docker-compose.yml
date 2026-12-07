@@ -20,6 +20,8 @@ services:
       - OT_RTU_06_IP=10.60.0.26
       - OT_SIS_01_IP=10.50.0.31
       - OT_WEB_HOST=10.30.0.20
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     networks:
       z2-net:
         ipv4_address: 10.30.0.10
@@ -56,6 +58,8 @@ services:
     environment:
       - OT_PLC_01_IP=10.40.0.11
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -75,6 +79,8 @@ services:
     environment:
       - OT_PLC_02_IP=10.40.0.12
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -94,6 +100,8 @@ services:
     environment:
       - OT_PLC_03_IP=10.40.0.13
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -113,6 +121,8 @@ services:
     environment:
       - OT_PLC_04_IP=10.40.0.14
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -132,6 +142,8 @@ services:
     environment:
       - OT_RTU_01_IP=10.60.0.21
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -151,6 +163,8 @@ services:
     environment:
       - OT_RTU_02_IP=10.60.0.22
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -170,6 +184,8 @@ services:
     environment:
       - OT_RTU_03_IP=10.60.0.23
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -189,6 +205,8 @@ services:
     environment:
       - OT_RTU_04_IP=10.60.0.24
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -208,6 +226,8 @@ services:
     environment:
       - OT_RTU_05_IP=10.60.0.25
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -227,6 +247,8 @@ services:
     environment:
       - OT_RTU_06_IP=10.60.0.26
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -246,6 +268,8 @@ services:
     environment:
       - OT_SIS_01_IP=10.50.0.31
       - OT_ENFORCE_SOURCE_IP=false
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
 
@@ -258,6 +282,8 @@ services:
       init:
         condition: service_completed_successfully
       gateway:
+        condition: service_started
+      audit-logger:
         condition: service_started
     networks:
       z2-net:
@@ -281,6 +307,8 @@ services:
       - OT_WORKLOAD_HMI_IP=10.30.0.20
       - OT_WORKLOAD_ENG_IP=10.30.0.20
       - OT_WORKLOAD_HMI_CONTROL_IP=10.30.0.20
+      - OT_AUDIT_LOGGER_HOST=10.30.0.100
+      - OT_AUDIT_LOGGER_PORT=9900
     ports:
       - "8443:8443"
     volumes:
@@ -322,6 +350,17 @@ services:
     tty: true
     stdin_open: true
 
+  audit-logger:
+    build: .
+    command: sh -c "ip route add 10.40.0.0/24 via 10.30.0.254 && ip route add 10.50.0.0/24 via 10.30.0.254 && ip route add 10.60.0.0/24 via 10.30.0.254 && python src/audit_logger.py"
+    cap_add:
+      - NET_ADMIN
+    networks:
+      z2-net:
+        ipv4_address: 10.30.0.100
+    volumes:
+      - audit-db:/audit
+
 networks:
   z2-net:
     driver: bridge
@@ -346,3 +385,4 @@ networks:
 
 volumes:
   ot-lab:
+  audit-db:

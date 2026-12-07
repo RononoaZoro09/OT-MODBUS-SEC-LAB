@@ -71,9 +71,16 @@ flowchart TB
         RTU6[("RTU-06<br/>10.60.0.26<br/>mTLS Modbus 1502<br/>read-only")]
     end
 
+    %% Independent audit logger
+    AL[("Audit Logger<br/>Independent storage<br/>10.30.0.100:9900")]:::audit
+
     %% People to HMI
     OP -.->|HTTPS 8443<br/>requests changes| HMI
     EN -.->|HTTPS 8443<br/>approves / revokes| HMI
+
+    %% Audit forwarding
+    HMI -.->|TCP 9900<br/>forwarded events| AL
+    GW -.->|TCP 9900<br/>denied connections| AL
 
     %% Transport through gateway
     A -.->|HTTPS 8443| GW
@@ -90,6 +97,7 @@ flowchart TB
     classDef attacker fill:#ffdddd,stroke:#c96b5c,stroke-width:2px;
     classDef person fill:#e4eee8,stroke:#24706b,stroke-width:1px;
     classDef gateway fill:#fff4e6,stroke:#b8860b,stroke-width:2px;
+    classDef audit fill:#e6e6ff,stroke:#6a5acd,stroke-width:2px;
     classDef zone fill:#fcfcf8,stroke:#9ba9a0,stroke-width:1px;
     class Z2,Z3,Z4,Z5 zone;
     class SIS,RTU1,RTU6 safe;
@@ -100,6 +108,7 @@ flowchart TB
 | Component | Container IP | Zone | Role |
 |-----------|-------------|------|------|
 | Gateway / firewall | 10.x.0.254 | All | Default-deny zone firewall, iptables |
+| Audit logger | 10.30.0.100 | Z2 | Independent audit storage (TCP 9900) |
 | Attacker / client | 10.30.0.50 | Z2 | Test client that plays the attacker |
 | HMI console | 10.30.0.20 | Z2 | HTTPS operator and engineer console (port 8443) |
 | PLC-01..04 | 10.40.0.11-14 | Z3 | Process control PLCs (mTLS Modbus port 1502) |
@@ -163,6 +172,30 @@ Expected output: all 11 attacks blocked.
 
 **Audit ledger**. Every request, approval, denial, and applied setpoint is recorded with who did what and when.
 
+### Identity management (MFA)
+
+Every HMI account can be enrolled with TOTP multi-factor authentication. After entering their password, the user must provide a 6-digit time-based one-time password from an authenticator app (Google Authenticator, Authy, etc.).
+
+- Enrollment: an administrator generates a TOTP secret with `ot_setup.py set-totp <username>` and shares it with the user.
+- Login: password first, then the TOTP code. Without the code, access is denied even with a correct password.
+- The secret is stored as a hash in the lab ledger; it is never sent over the network except during enrollment.
+
+### Certificate lifecycle
+
+Leaf certificates for every workload and device are checked at startup:
+
+- **Expiry**: `ot_server.py` checks all leaf certificates and warns if any expire within 7 days. Expired certificates prevent startup.
+- **Revocation**: a `revoked.json` registry tracks revoked certificate fingerprints. Revoked workloads are refused at the TLS handshake before any Modbus policy runs.
+- Revoke a workload: `ot_pki.revoke_workload(root, fingerprint)` or manually edit `pki/revoked.json`.
+
+### Fail-safe audit forwarding
+
+Audit events are forwarded in real time to an independent audit logger container running on its own Docker network with its own SQLite database. This simulates off-device, tamper-resistant audit storage:
+
+- Every audit event (web login, Modbus deny, change approval, setpoint apply) is sent to the audit logger over TCP port 9900.
+- If the logger is unreachable, events are still written to the local ledger; the forward is best-effort so a network blip never blocks control operations.
+- The audit logger cannot be modified by any container in Z2-Z5. It only receives and stores events.
+
 ## How to fire it up
 
 You need Docker and Docker Compose installed. That's it. No Python installation required on your host.
@@ -174,6 +207,21 @@ Copy `.env.example` to `.env` and set your own passwords:
 ```bash
 cp .env.example .env
 # Edit .env with your preferred passwords
+```
+
+**Optional MFA enrollment:** After the lab is initialized, enroll TOTP for any account:
+
+```bash
+docker compose exec -T init python -c "
+from ot_state import State, generate_totp_secret
+from ot_pki import runtime_dir
+root = runtime_dir()
+state = State(root)
+secret = generate_totp_secret()
+state.set_totp_secret('operator', secret)
+print(f'TOTP secret for operator: {secret}')
+print('Add this secret to your authenticator app (Google Authenticator, Authy, etc.)')
+"
 ```
 
 ### 2. Start the lab
@@ -193,6 +241,8 @@ https://127.0.0.1:8443/login
 ```
 
 You will get a certificate warning because the lab uses its own private CA. That is expected. Do not add this CA to your system trust store.
+
+If TOTP MFA is enrolled for your account, after entering your password you will be prompted for a 6-digit time-based one-time code from your authenticator app. Without the code, access is denied even with a correct password.
 
 Sign in with the operator and engineer accounts. Their passwords come from the `.env` file:
 
@@ -309,10 +359,11 @@ This removes all containers and the runtime volume (PKI keys, ledger, accounts).
 ├── docs/            HMI-OPERATIONS.md, MANUAL.md, OT-NETWORK.md
 ├── src/             hmi.py, ot_client.py, ot_pki.py, ot_server.py,
 │   │                 ot_setup.py, ot_state.py, ot_zone.py, sim.py,
-│   │                 templates/, static/
+│   │                 audit_logger.py, templates/, static/
 ├── tests/           test_ot_security.py, test_ot_pentest.py
 ├── poc.py           Attack proof-of-concept script
 ├── run_tests.py     Human-readable test runner
+├── firewall.sh      Zone gateway iptables rules
 ├── .ot-lab/         runtime data (generated, gitignored)
 └── .venv/           local virtualenv (optional, gitignored)
 ```

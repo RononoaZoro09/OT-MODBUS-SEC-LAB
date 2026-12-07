@@ -1,14 +1,47 @@
 """Private SQLite ledger shared by the C1 HMI and PLCs."""
 
+import base64
 import hashlib
+import hmac
+import json
 import os
 import secrets
+import socket
 import sqlite3
 import stat
 import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import base64
+import struct
+
+
+# Fail-safe: forward audit events to an independent audit logger container.
+# If the logger is unreachable, events are still written locally; the forward
+# is best-effort so a network blip never blocks control operations.
+AUDIT_LOGGER_HOST = os.environ.get("OT_AUDIT_LOGGER_HOST", "127.0.0.1")
+AUDIT_LOGGER_PORT = int(os.environ.get("OT_AUDIT_LOGGER_PORT", "9900"))
+_AUDIT_SOCKET_TIMEOUT = 1.0
+
+
+def _forward_audit(layer, action, outcome, actor, asset="", detail=""):
+    """Send an audit event to the independent audit logger. Best-effort only."""
+    try:
+        payload = json.dumps({
+            "layer": layer,
+            "action": action,
+            "outcome": outcome,
+            "actor": actor,
+            "asset": asset,
+            "detail": detail,
+        }).encode("utf-8") + b"\n"
+        with socket.create_connection(
+            (AUDIT_LOGGER_HOST, AUDIT_LOGGER_PORT), timeout=_AUDIT_SOCKET_TIMEOUT
+        ) as sock:
+            sock.sendall(payload)
+    except (OSError, ConnectionRefusedError, TimeoutError):
+        pass  # Local ledger still has the event; forward is best-effort.
 
 
 class Conflict(Exception):
@@ -22,7 +55,8 @@ CREATE TABLE users (
     username TEXT PRIMARY KEY NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'engineer')),
     password_hash TEXT NOT NULL,
-    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    totp_secret TEXT
 );
 CREATE TABLE sessions (
     token_hash BLOB PRIMARY KEY NOT NULL,
@@ -131,6 +165,38 @@ def _valid_port(port):
     return type(port) is int and 1 <= port <= 65535
 
 
+def generate_totp_secret(length=16):
+    """Generate a random base32-encoded TOTP secret for MFA enrollment."""
+    return base64.b32encode(os.urandom(length)).decode("ascii")
+
+
+def verify_totp(token, secret, window=1):
+    """Verify a 6-digit TOTP token against a base32 secret."""
+    try:
+        key = base64.b32decode(secret.upper() + "=" * ((8 - len(secret)) % 8))
+    except Exception:
+        return False
+    try:
+        token_int = int(token)
+    except (ValueError, TypeError):
+        return False
+    if not 0 <= token_int <= 999999:
+        return False
+    for offset in range(-window, window + 1):
+        msg = struct.pack(">q", int(time.time()) // 30 + offset)
+        h = hmac.new(key, msg, hashlib.sha1).digest()
+        offset_byte = h[-1] & 0x0F
+        code = (
+            ((h[offset_byte] & 0x7F) << 24)
+            | ((h[offset_byte + 1] & 0xFF) << 16)
+            | ((h[offset_byte + 2] & 0xFF) << 8)
+            | (h[offset_byte + 3] & 0xFF)
+        ) % 1000000
+        if code == token_int:
+            return True
+    return False
+
+
 class State:
     """Open short, independent connections to an initialized state database."""
 
@@ -143,6 +209,10 @@ class State:
             if (db.execute("PRAGMA user_version").fetchone()[0] != 1
                     or db.execute("PRAGMA journal_mode").fetchone()[0] != "wal"):
                 raise sqlite3.DatabaseError("The OT state database is not initialized.")
+            # Migration: add totp_secret column to users for MFA support.
+            cols = [row[1] for row in db.execute("PRAGMA table_info(users)")]
+            if "totp_secret" not in cols:
+                db.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
 
     @classmethod
     def initialize(cls, root):
@@ -173,6 +243,7 @@ class State:
     def audit(self, layer, action, outcome, actor, asset="", detail=""):
         with self._connection(write=True) as db:
             _audit(db, layer, action, outcome, actor, asset, detail)
+        _forward_audit(layer, action, outcome, actor, asset, detail)
 
     def events(self, limit=50):
         with self._connection() as db:
@@ -196,6 +267,26 @@ class State:
             )
             _invalidate_user(db, username)
             _audit(db, "local", "set_user", "success", "local-admin", detail=f"username={username!r} role={role}")
+
+    def set_totp_secret(self, username, secret):
+        """Store a TOTP secret for MFA enrollment."""
+        with self._connection(write=True) as db:
+            updated = db.execute(
+                "UPDATE users SET totp_secret = ? WHERE username = ? AND enabled = 1",
+                (secret, username),
+            )
+            if updated.rowcount != 1:
+                raise Conflict("No enabled account to enroll for MFA.")
+            _audit(db, "local", "set_totp", "success", "local-admin", detail=f"username={username!r}")
+
+    def get_totp_secret(self, username):
+        """Return the TOTP secret for a user, or None if not enrolled."""
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT totp_secret FROM users WHERE username = ? AND enabled = 1",
+                (username,),
+            ).fetchone()
+        return row["totp_secret"] if row is not None else None
 
     def get_user(self, username):
         with self._connection() as db:

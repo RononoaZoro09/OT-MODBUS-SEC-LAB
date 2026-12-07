@@ -18,7 +18,7 @@ from pymodbus.server import ModbusTlsServer
 from pymodbus.server.requesthandler import ServerRequestHandler
 from pymodbus.simulator import DataType, SimData, SimDevice
 
-from ot_pki import load_identities, server_context
+from ot_pki import load_identities, load_revoked, server_context
 
 PORT = 1502
 TICK = 2.0
@@ -138,7 +138,12 @@ class ZonedHandler(ServerRequestHandler):
             return
         tls = transport.get_extra_info("ssl_object")
         cert = tls.getpeercert(binary_form=True) if tls else None
-        self.identity = self.server.identities.get(hashlib.sha256(cert).hexdigest()) if cert else None
+        fingerprint = hashlib.sha256(cert).hexdigest() if cert else None
+        self.identity = self.server.identities.get(fingerprint) if fingerprint else None
+        # Certificate revocation check: revoked leaves are refused at the TLS layer.
+        if fingerprint and fingerprint in self.server.revoked:
+            transport.abort()
+            return
         self.peer = transport.get_extra_info("peername") or ("unknown", 0)
         self.listener = self.server
         self.server.active_connections[self.unique_id] = self
@@ -226,10 +231,11 @@ class ZonedHandler(ServerRequestHandler):
 
 
 class ZonedServer(ModbusTlsServer):
-    def __init__(self, *args, tag, state, identities, **kwargs):
+    def __init__(self, *args, tag, state, identities, root, **kwargs):
         self.tag, self.state, self.identities = tag, state, identities
         self.cfg = ASSETS[tag]
         self.budgets, self.last_limit = {}, {}
+        self.revoked = load_revoked(root)
         super().__init__(*args, **kwargs)
         self.call_create = partial(self.call_create, ssl_handshake_timeout=3.0, ssl_shutdown_timeout=1.0)
 
@@ -251,7 +257,7 @@ def build_server(name, root, state, identities, port):
     )
     return ZonedServer(
         context=device, address=(cfg["ip"], port), tag=name, state=state, identities=identities,
-        sslctx=server_context(root, name, require_client=True), framer=FramerType.SOCKET,
+        root=root, sslctx=server_context(root, name, require_client=True), framer=FramerType.SOCKET,
     )
 
 
