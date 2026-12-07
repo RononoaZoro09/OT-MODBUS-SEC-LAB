@@ -139,11 +139,10 @@ def create_app(root, modbus_port=PORT):
             totp_code = request.form.get("totp_code", "").strip()
 
             # If a previous step already verified the password (stored in session),
-            # we are at the challenge step. The challenge can be either:
-            # - regular TOTP from the user's own app (pending_totp_user)
-            # - SOC-generated temp code (pending_temp_user)
+            # we are at the challenge step. Accept either:
+            # - regular TOTP from the user's own authenticator app, OR
+            # - a SOC-generated temporary code (entered out of band)
             pending_user = session.get("pending_totp_user")
-            pending_temp = session.get("pending_temp_user")
             if pending_user and pending_user == username:
                 account = state.get_user(username)
                 if not account:
@@ -151,31 +150,16 @@ def create_app(root, modbus_port=PORT):
                     state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
                     flash("Invalid username or password.", "error")
                     return render_template("login.html", totp_required=False), 401
-                secret = state.get_totp_secret(username)
-                if not secret or not verify_totp(totp_code, secret):
-                    state.audit("web", "login", "denied", username, detail="Invalid TOTP code; peer=%s" % request.remote_addr)
-                    flash("Invalid authentication code.", "error")
-                    return render_template("login.html", totp_required=True, username=username), 401
-                session.pop("pending_totp_user", None)
-                token = state.new_session(username, account["password_hash"])
-                state.audit("web", "login", "success", username)
-                session.clear()
-                session.permanent = True
-                session["sid"] = token
-                return redirect(url_for("admin"), code=303)
 
-            if pending_temp and pending_temp == username:
-                account = state.get_user(username)
-                if not account:
-                    session.pop("pending_temp_user", None)
-                    state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
-                    flash("Invalid username or password.", "error")
-                    return render_template("login.html", totp_required=True, username=username), 401
-                if not verify_temp_code(username, totp_code):
-                    state.audit("web", "login", "denied", username, detail="Invalid SOC temporary code; peer=%s" % request.remote_addr)
-                    flash("Invalid authentication code.", "error")
-                    return render_template("login.html", totp_required=True, username=username), 401
-                session.pop("pending_temp_user", None)
+                # Try SOC-generated temp code first, then regular TOTP app code.
+                code_ok = state.verify_temp_code(username, totp_code)
+                if not code_ok:
+                    secret = state.get_totp_secret(username)
+                    if not secret or not verify_totp(totp_code, secret):
+                        state.audit("web", "login", "denied", username, detail="Invalid authentication code; peer=%s" % request.remote_addr)
+                        flash("Invalid authentication code.", "error")
+                        return render_template("login.html", totp_required=True, username=username), 401
+                session.pop("pending_totp_user", None)
                 token = state.new_session(username, account["password_hash"])
                 state.audit("web", "login", "success", username)
                 session.clear()
@@ -195,7 +179,7 @@ def create_app(root, modbus_port=PORT):
             secret = state.get_totp_secret(username)
             if secret:
                 session["pending_totp_user"] = username
-                flash("Enter the authentication code from your app.", "info")
+                flash("Enter your 6-digit authentication code (from your app or from the SOC).", "info")
                 return render_template("login.html", totp_required=True, username=username), 200
 
             token = state.new_session(username, stored)
@@ -374,7 +358,6 @@ def create_app(root, modbus_port=PORT):
             code, code_length = state.generate_temp_code_for_user(
                 target, who, source_ip, source_port
             )
-            session["pending_temp_user"] = target
             flash(
                 f"Temporary {code_length}-digit code generated for {target}. "
                 f"Share it securely with the user. Code expires in 5 minutes.",
