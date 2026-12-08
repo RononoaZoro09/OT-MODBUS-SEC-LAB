@@ -18,7 +18,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ot_pki import client_context, runtime_dir, server_context, verify_runtime_dir
 from ot_setup import PASSWORD_METHOD, SESSION_KEY, USERNAME, WEB_HOST
-from ot_state import Conflict, State, verify_totp
+from ot_state import Conflict, State, verify_totp, generate_totp_secret
 from ot_zone import ASSETS, PORT, UNIT_ID, WRITABLE, modbus_client
 
 WEB_PORT = 8443
@@ -398,7 +398,15 @@ def create_app(root, modbus_port=PORT):
         try:
             password_hash = generate_password_hash(password, method=PASSWORD_METHOD)
             state.set_user(username, role, password_hash, created_by=who)
-            flash(f"Account {username} ({role}) created successfully.", "success")
+            # Enroll TOTP for the new account so the operator is prompted for MFA at login.
+            totp_secret = generate_totp_secret()
+            state.set_totp_secret(username, totp_secret)
+            flash(
+                f"Account {username} ({role}) created successfully. "
+                f"TOTP secret: <strong>{totp_secret}</strong>. "
+                f"Share it securely with the user so they can enroll in their authenticator app.",
+                "success",
+            )
         except Conflict as exc:
             state.audit("web", "user_create", "denied", who, username, str(exc))
             flash(str(exc), "error")

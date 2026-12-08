@@ -49,7 +49,7 @@
         <div class="messages" aria-label="Session messages">
           {% for category, message in messages %}
             <p class="message message--{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">
-              <strong>{{ category | capitalize }}</strong> {{ message }}
+              <strong>{{ category | capitalize }}</strong> {{ message | safe }}
             </p>
           {% endfor %}
         </div>
