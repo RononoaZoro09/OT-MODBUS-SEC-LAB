@@ -369,19 +369,21 @@ class State:
         _audit(db, "soc", action, outcome, actor, asset, detail)
 
     def generate_temp_code_for_user(self, target_username, requesting_soc,
-                                    source_ip, source_port):
+                                    source_ip, source_port, local=False):
         """Generate a temporary MFA code for another user.
 
-        Peer legitimacy is checked before any code is generated.
+        Peer legitimacy is checked before any code is generated unless local=True
+        (terminal/local invocation, already authorized by SOC password).
         Operator accounts get a 6-digit code; engineer accounts get an 8-digit code.
         Returns (code, code_length) or raises Conflict.
         """
-        ok, reason = self.is_peer_legitimate(source_ip, source_port)
-        if not ok:
-            with self._connection(write=True) as db:
-                self._audit_soc(db, "code_gen", "denied", requesting_soc, target_username,
-                               f"peer_illegitimate: {reason}; source_ip={source_ip}; source_port={source_port}")
-            raise Conflict(f"Peer not legitimate: {reason}")
+        if not local:
+            ok, reason = self.is_peer_legitimate(source_ip, source_port)
+            if not ok:
+                with self._connection(write=True) as db:
+                    self._audit_soc(db, "code_gen", "denied", requesting_soc, target_username,
+                                   f"peer_illegitimate: {reason}; source_ip={source_ip}; source_port={source_port}")
+                raise Conflict(f"Peer not legitimate: {reason}")
 
         now = time.time()
         hour_start = now - (now % 3600)

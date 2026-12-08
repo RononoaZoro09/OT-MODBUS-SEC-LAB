@@ -466,9 +466,9 @@ table { width: 100%; border-collapse: collapse; }
   min-width: 0;
   min-height: 2.6rem;
   padding: 0.47rem 0.6rem;
-  border: 1px solid #9ba9a0;
+  border: 1px solid var(--line);
   border-radius: 3px;
-  background: white;
+  background: var(--surface);
   color: var(--ink);
   font: 400 1rem/1.25 system-ui, sans-serif;
 }
@@ -604,9 +604,9 @@ table { width: 100%; border-collapse: collapse; }
   width: 100%;
   min-height: 2.6rem;
   padding: 0.47rem 0.6rem;
-  border: 1px solid #9ba9a0;
+  border: 1px solid var(--line);
   border-radius: 3px;
-  background: white;
+  background: var(--surface);
   color: var(--ink);
   font: 400 1rem/1.25 system-ui, sans-serif;
 }
@@ -615,4 +615,12 @@ table { width: 100%; border-collapse: collapse; }
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 400;
+}
+
+[data-theme='dark'] .field input,
+[data-theme='dark'] .soc-card .field input,
+[data-theme='dark'] .sign-in-form input {
+  background: #0d1210;
+  border-color: var(--line);
+  color: var(--ink);
 }

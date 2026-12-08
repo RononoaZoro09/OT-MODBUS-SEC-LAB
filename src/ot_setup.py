@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import warnings
 
-from werkzeug.security import generate_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from ot_pki import init_pki, runtime_dir, verify_runtime_dir
 from ot_state import Conflict, State, generate_totp_secret
@@ -56,6 +56,10 @@ def main():
     totp = commands.add_parser("set-totp", help="enroll TOTP multi-factor authentication for a user")
     totp.add_argument("username")
     totp.add_argument("--secret", help="TOTP secret (base32). If omitted, a random secret is generated.")
+    gen = commands.add_parser("gen-code", help="SOC only: generate a temporary MFA code for a user from the terminal")
+    gen.add_argument("--target", required=True, help="Target username to receive the temporary code")
+    gen.add_argument("--soc", default="soc", help="SOC account username (default: soc)")
+    gen.add_argument("--soc-password", required=True, help="SOC account password (authorizes terminal code generation)")
     args = ap.parse_args()
 
     root = runtime_dir()
@@ -64,6 +68,28 @@ def main():
             initialize(root)
             print(f"Initialized {root}. Add named HMI accounts with set-user before starting the console.")
             return
+
+        if args.command == "gen-code":
+            # Terminal code generation is restricted to the SOC role.
+            # The SOC password authorizes the request; no network peer check applies locally.
+            verify_runtime_dir(root)
+            state = State(root)
+            soc = state.get_user(args.soc)
+            if not soc or not soc["enabled"]:
+                ap.exit(1, f"gen-code: SOC account {args.soc!r} not found or disabled.\n")
+            if not check_password_hash(soc["password_hash"], args.soc_password):
+                state.audit("soc", "code_gen", "denied", args.soc, args.target, "invalid_soc_password")
+                ap.exit(1, "gen-code: invalid SOC password.\n")
+            try:
+                code, code_length = state.generate_temp_code_for_user(
+                    args.target, args.soc, "127.0.0.1", 0, local=True
+                )
+                print(f"Temporary {code_length}-digit code for {args.target}: {code}")
+                print("Share it securely with the user. Code expires in 5 minutes.")
+            except Conflict as exc:
+                ap.exit(1, f"gen-code: {exc}\n")
+            return
+
         if not USERNAME.fullmatch(args.username):
             ap.error("usernames are 3..32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter")
         verify_runtime_dir(root)

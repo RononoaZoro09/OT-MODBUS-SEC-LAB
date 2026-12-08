@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}{% endblock %} | OT Security Lab</title>
+  <title>{% block title %}{% endblock %} | IronSluice</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
   {% block scripts %}{% endblock %}
 </head>
@@ -14,8 +14,8 @@
       <div class="station-brand">
         <span class="station-mark" aria-hidden="true"></span>
         <div>
-          <strong>OT Security Lab</strong>
-          <span class="eyebrow">Modbus training console</span>
+          <strong>IronSluice</strong>
+          <span class="eyebrow">OT control console</span>
         </div>
       </div>
       <div class="station-controls">
@@ -31,6 +31,7 @@
               <button class="button button--station" type="submit">Sign out</button>
             </form>
             <button class="button button--station" id="theme-toggle" type="button" aria-pressed="false">Dark theme</button>
+            <a class="button button--station" href="{{ url_for('admin') }}">Main console</a>
             {% if user.role == 'soc' %}
             <a class="button button--station" href="{{ url_for('soc_dashboard') }}">SOC Console</a>
             {% endif %}
