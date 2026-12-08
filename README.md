@@ -313,7 +313,9 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
    - Enter a password (14 to 128 characters).
    - Select role: operator or viewer (engineers cannot create engineer or SOC accounts).
    - Click **Create Account**.
-5. Passwords are hashed with scrypt and stored in the SQLite ledger. Password hashes are never displayed or transmitted in plain text.
+5. A TOTP secret is automatically generated for the new account and displayed on screen. Share it securely with the new user so they can enroll in their authenticator app (Google Authenticator, Authy, etc.).
+6. Passwords are hashed with scrypt and stored in the SQLite ledger. Password hashes are never displayed or transmitted in plain text.
+7. When the new user logs in for the first time, they will be prompted for their 6-digit TOTP code after entering their password.
 
 ### Segregation of duties
 
