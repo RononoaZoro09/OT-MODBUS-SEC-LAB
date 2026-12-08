@@ -228,6 +228,14 @@ class State:
                         expires_at REAL NOT NULL
                     )"""
                 )
+            # Migration: enroll TOTP for all existing users who don't have one
+            for row in db.execute("SELECT username FROM users WHERE enabled = 1").fetchall():
+                username = row[0]
+                has_totp = db.execute("SELECT totp_secret FROM users WHERE username = ?", (username,)).fetchone()
+                if not has_totp or not has_totp[0]:
+                    secret = generate_totp_secret()
+                    db.execute("UPDATE users SET totp_secret = ? WHERE username = ?", (secret, username))
+                    print(f"TOTP secret for {username}: {secret}")
 
     @classmethod
     def initialize(cls, root):

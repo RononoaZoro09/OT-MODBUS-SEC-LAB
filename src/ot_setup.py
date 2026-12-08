@@ -31,7 +31,14 @@ def initialize(root):
         if not key_path.exists():
             with key_path.open("xb") as key:
                 key.write(secrets.token_bytes(32))
-        return State.initialize(root)
+        state = State.initialize(root)
+        # Enroll TOTP for default accounts if they exist and don't have one yet
+        for username in ("operator", "engineer", "soc"):
+            if state.get_user(username) is not None and not state.get_totp_secret(username):
+                secret = generate_totp_secret()
+                state.set_totp_secret(username, secret)
+                print(f"TOTP secret for {username}: {secret}")
+        return state
     finally:
         os.umask(old_mask)
 
@@ -84,6 +91,11 @@ def main():
                 if getpass.getpass("Confirm HMI password: ") != password:
                     ap.error("passwords do not match")
         state.set_user(args.username, args.role, generate_password_hash(password, method=PASSWORD_METHOD))
+        # Auto-enroll TOTP for the new account
+        totp_secret = generate_totp_secret()
+        state.set_totp_secret(args.username, totp_secret)
+        print(f"TOTP secret for {args.username}: {totp_secret}")
+        print("Add this secret to your authenticator app (Google Authenticator, Authy, etc.).")
         print(f"Account {args.username} has role {args.role}. Prior sessions and active changes revoked.")
     except getpass.GetPassWarning:
         ap.exit(1, "OT lab setup: a terminal with hidden password input is required.\n")
