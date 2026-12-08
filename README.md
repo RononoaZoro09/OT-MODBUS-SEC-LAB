@@ -1,12 +1,12 @@
 # Secure Modbus Lab
 
-This lab simulates an oil and gas production facility's control network. It shows how secure remote access to industrial equipment should work. Everything runs in containers on your computer. The PLCs, RTUs, safety system, and HMI are all simulated. Nothing here talks to a real pipline, wellhead, or factory.
+This is a training lab that simulates an oil and gas facility's control network. It shows how secure remote access to industrial equipment should work. Everything runs in containers on your machine. The PLCs, RTUs, safety system, and HMI are all fake. Nothing here talks to a real pipeline, wellhead, or factory.
 
 ## What is inside
 
 | Folder | What it holds |
 |--------|---------------|
-| `src/` | Lab software: simulated PLCs, RTUs, safety system, HMI console, and the security rules that gate access |
+| `src/` | The lab code: simulated PLCs, RTUs, safety system, HMI console, and the security rules that gate access |
 | `docs/` | Setup manual, operator and engineer guide, network architecture (zones and conduits) |
 | `tests/` | Security tests that prove the access controls work |
 | `docker-compose.yml` | Starts 14 simulated assets as containers |
@@ -29,7 +29,7 @@ The lab uses four zones, like a real plant network:
 - **Z4 Safety** (10.50.x): SIS safety system, read-only
 - **Z5 Field / remote** (10.60.x): Wellhead RTUs, read-only
 
-No zone can talk to another unless a conduit allows it. Everything else is denied.
+No zone talks to another unless a conduit allows it. Everything else is denied.
 
 ## Lab topology
 
@@ -46,6 +46,17 @@ flowchart TB
 
     %% Gateway / firewall
     GW[("Zone Gateway<br/>Firewall<br/>10.x.0.254")]:::gateway
+
+    %% Independent audit logger
+    AL[("Audit Logger<br/>Independent storage<br/>10.30.0.100:9900")]:::audit
+
+    %% People to HMI
+    OP -.->|HTTPS 8443<br/>requests changes| HMI
+    EN -.->|HTTPS 8443<br/>approves / revokes| HMI
+
+    %% Audit forwarding
+    HMI -.->|TCP 9900<br/>forwarded events| AL
+    GW -.->|TCP 9900<br/>denied connections| AL
 
     %% Z2 SCADA
     subgraph Z2["Z2 SCADA 10.30.x"]
@@ -70,17 +81,6 @@ flowchart TB
         RTU1[("RTU-01<br/>10.60.0.21<br/>mTLS Modbus 1502<br/>read-only")]
         RTU6[("RTU-06<br/>10.60.0.26<br/>mTLS Modbus 1502<br/>read-only")]
     end
-
-    %% Independent audit logger
-    AL[("Audit Logger<br/>Independent storage<br/>10.30.0.100:9900")]:::audit
-
-    %% People to HMI
-    OP -.->|HTTPS 8443<br/>requests changes| HMI
-    EN -.->|HTTPS 8443<br/>approves / revokes| HMI
-
-    %% Audit forwarding
-    HMI -.->|TCP 9900<br/>forwarded events| AL
-    GW -.->|TCP 9900<br/>denied connections| AL
 
     %% Transport through gateway
     A -.->|HTTPS 8443| GW
@@ -136,20 +136,25 @@ All other inter-zone traffic is dropped at the gateway. Within a zone, container
 | HMI to PLCs | mTLS | 1502 | Workload identity + Modbus point policy |
 | Attacker to PLCs/RTUs/SIS | mTLS | 1502 | Same workload identity + point policy — no bypass |
 
-| Attacker tries | Result | Why |
-|----------------|--------|-----|
-| Connect to Modbus without a client certificate | Blocked | Server requires `CERT_REQUIRED`; no plaintext fallback |
-| Read registers outside a PLC's point map | Blocked | `ILLEGAL_ADDRESS` — only mapped points allowed |
-| Read with wrong unit ID | Blocked | Only unit 1 permitted |
-| Use FC04 or other disallowed function codes | Blocked | Only FC03 reads and FC06 writes permitted |
-| Write a setpoint as hmi / scada / eng workload | Blocked | Only `hmi-control` workload may write |
-| Write to SIS-01 safety system | Blocked | SIS is read-only for all workloads |
-| Write an out-of-bounds value | Blocked | Engineering bounds enforced per asset |
-| Write to the wrong register address | Blocked | Only one mapped writable address per asset |
-| Replay a consumed dispatch | Blocked | Dispatches are consumed exactly once |
-| Use a dispatch from a different connection | Blocked | Dispatches are bound to the source TCP port |
+### Attack scenarios tested (PoC)
 
-Run the proof-of-concept against a live lab:
+The `poc.py` script plays the attacker against a running lab and verifies that all 11 attack scenarios are blocked:
+
+| # | Attack scenario | Control tested | Result |
+|---|-----------------|----------------|--------|
+| 1 | Connect to Modbus without a client certificate | Mutual TLS required | Blocked |
+| 2 | Read registers outside the PLC point map | Point-map bounds check | Blocked |
+| 3 | Read with wrong unit ID (2 instead of 1) | Unit ID filtering | Blocked |
+| 4 | Use disallowed function code (FC04 input registers) | Function-code allowlist | Blocked |
+| 5 | Write setpoint as hmi workload | Read-only workload enforcement | Blocked |
+| 6 | Write setpoint as scada workload | Read-only workload enforcement | Blocked |
+| 7 | Write setpoint as eng workload | Read-only workload enforcement | Blocked |
+| 8 | Read SIS-01 safety system as hmi | Conduit isolation (SCADA only) | Blocked |
+| 9 | Write to SIS-01 safety system | Safety system write protection | Blocked |
+| 10 | Write out-of-bounds value (999, limit 200–280) | Engineering bounds check | Blocked |
+| 11 | Write to wrong address (register 1 instead of 4) | Single writable address per asset | Blocked |
+
+Run the PoC against a live lab:
 
 ```bash
 docker compose up --build -d
@@ -229,16 +234,15 @@ The code changes every 30 seconds. Without it, access is denied even with a corr
 
 ### Shell aliases
 
-Add these to your `~/.bashrc` or `~/.zshrc` for even shorter commands:
+Add these to your `~/.bashrc` or `~/.zshrc` for shorter commands:
 
 ```bash
 alias gensecret='docker compose exec -T hmi python src/ot_setup.py set-totp'
-alias getcode='python3 -c "import base64,struct,hmac,hashlib,time; secret=\"$1\"; key=base64.b32decode(secret.upper()+\"=\"*((8-len(secret))%8)); msg=struct.pack(\">q\",int(time.time())//30); h=hmac.new(key,msg,hashlib.sha1).digest(); offset=h[-1]&0x0F; code=((h[offset]&0x7F)<<24|(h[offset+1]&0xFF)<<16|(h[offset+2]&0xFF)<<8|(h[offset+3]&0xFF))%1000000; print(\"Your code: {:06d}\".format(code))"'
 ```
 
 Or just use the `gensecret` and `getcode` scripts in this folder — they do the same thing without editing your shell config.
 
-When TOTP is enrolled, the HMI login page will ask for a 6-digit code after you enter your password. Without the code, access is denied even with a correct password.
+When TOTP is enrolled, the HMI login page asks for a 6-digit code after you enter your password. Without the code, access is denied even with a correct password.
 
 ### 2. Start the lab
 
