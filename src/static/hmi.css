@@ -176,6 +176,14 @@ time { overflow-wrap: anywhere; }
 .station-mark::before { width: 1.2rem; height: 1px; }
 .station-mark::after { width: 1px; height: 1.2rem; }
 
+.station-logo {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  flex: 0 0 2.6rem;
+}
+
 .station-controls { flex-wrap: wrap; gap: 0.6rem 1rem; }
 .session { min-width: 0; flex-wrap: wrap; }
 
