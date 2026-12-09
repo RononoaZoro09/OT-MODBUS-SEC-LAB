@@ -62,6 +62,43 @@
     </div>
   </section>
 
+  {% if pending_codes %}
+  <section class="panel" aria-labelledby="pending-codes-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">SOC Notification</p>
+        <h2 id="pending-codes-title">Pending Login Codes</h2>
+      </div>
+      <span class="badge" style="background:var(--attention-bg);color:var(--attention);border-color:rgba(180,83,9,0.25);">Awaiting share</span>
+    </div>
+    <div class="panel-body">
+      <p class="section-note">The lab auto-generated these temporary MFA codes after a user signed in with their password. Share the code with the user out-of-band (phone, radio, etc.). Codes expire in 5 minutes.</p>
+      <table class="audit-table" style="min-width: 100%;">
+        <thead>
+          <tr>
+            <th scope="col">Target user</th>
+            <th scope="col">Role</th>
+            <th scope="col">Code</th>
+            <th scope="col">Length</th>
+            <th scope="col">Expires (UTC)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pc in pending_codes %}
+          <tr>
+            <td class="mono">{{ pc.username }}</td>
+            <td>{{ 'Engineer' if pc.username == 'engineer' else 'Operator' }}</td>
+            <td class="mono" style="font-size:1.15rem;letter-spacing:0.12em;"><strong>{{ pc.code }}</strong></td>
+            <td>{{ '8-digit' if pc.code|length == 8 else '6-digit' }}</td>
+            <td class="mono">{{ pc.expires_at }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
   {% if alerts %}
   <section class="panel" aria-labelledby="alerts-title">
     <div class="panel-heading">

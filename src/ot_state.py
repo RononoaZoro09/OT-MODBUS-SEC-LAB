@@ -448,12 +448,60 @@ class State:
             db.execute("DELETE FROM temp_codes WHERE username = ?", (username,))
             return True
 
+    def auto_generate_temp_code(self, target_username):
+        """System-initiated temporary MFA code for login assistance.
+
+        Unlike generate_temp_code_for_user, this is triggered by the lab
+        itself when a user reaches the TOTP challenge, so no SOC peer
+        legitimacy check applies. The SOC is notified via audit event and
+        the pending-codes panel so they can share the code out-of-band.
+        Operator accounts get a 6-digit code; engineer accounts get 8.
+        Returns (code, code_length) or raises Conflict.
+        """
+        target = self.get_user(target_username)
+        if target is None:
+            raise Conflict(f"Target user {target_username!r} does not exist or is disabled.")
+
+        secret = self.get_totp_secret(target_username)
+        if not secret:
+            raise Conflict(f"Target user {target_username!r} has no TOTP enrolled.")
+
+        code_length = 8 if target["role"] == "engineer" else 6
+        import random
+        code = random.randint(0, 10**code_length - 1)
+        code_str = f"{code:0{code_length}d}"
+
+        now = time.time()
+        self._store_temp_code(target_username, code_str, now + 300)
+
+        with self._connection(write=True) as db:
+            self._audit_soc(db, "auto_code_gen", "success", "system", target_username,
+                           f"code_length={code_length}; auto_generated_for_login")
+        return code_str, code_length
+
     def get_all_users(self):
         """SOC-only: list all users with their roles and MFA status."""
         with self._connection() as db:
             rows = db.execute(
                 "SELECT username, role, enabled, totp_secret IS NOT NULL AS has_mfa "
                 "FROM users ORDER BY username"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_pending_temp_codes(self):
+        """SOC-only: non-expired temporary MFA codes awaiting sharing.
+
+        Returned so the SOC can see auto-generated login codes and share
+        them out-of-band with the requesting operator or engineer.
+        """
+        now = time.time()
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT username, code, expires_at
+                FROM temp_codes
+                WHERE expires_at > ?
+                ORDER BY expires_at""",
+                (now,),
             ).fetchall()
         return [dict(row) for row in rows]
 
