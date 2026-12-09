@@ -182,7 +182,7 @@ def create_app(root, modbus_port=PORT):
             # The auto-generated code is shown only on the SOC dashboard
             # (Pending Login Codes panel) so the SOC can share it out-of-band.
             secret = state.get_totp_secret(username)
-            if secret and g.user["role"] in ("operator", "engineer"):
+            if secret and account["role"] in ("operator", "engineer"):
                 try:
                     state.auto_generate_temp_code(username)
                 except Conflict:
