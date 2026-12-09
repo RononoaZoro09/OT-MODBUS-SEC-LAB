@@ -2,6 +2,9 @@
 
 {% block title %}SOC Dashboard{% endblock %}
 {% block main_class %}soc{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
+{% endblock %}
 
 {% block content %}
   <section class="panel" aria-labelledby="soc-title">

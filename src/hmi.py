@@ -177,12 +177,12 @@ def create_app(root, modbus_port=PORT):
                 return render_template("login.html", totp_required=False), 401
 
             # Password correct. If TOTP is enrolled, auto-generate a temporary
-            # login code and notify the SOC. The code is shown only on the SOC
-            # dashboard (Pending Login Codes panel) so the SOC can share it
-            # out-of-band (phone/radio). Never display it on the login page
-            # itself — that would defeat MFA in a real corporate environment.
+            # login code for operators and engineers only. SOC logs in with its
+            # normal TOTP (gensecret/getcode) and does not get auto-generated codes.
+            # The auto-generated code is shown only on the SOC dashboard
+            # (Pending Login Codes panel) so the SOC can share it out-of-band.
             secret = state.get_totp_secret(username)
-            if secret:
+            if secret and g.user["role"] in ("operator", "engineer"):
                 try:
                     state.auto_generate_temp_code(username)
                 except Conflict:

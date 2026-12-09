@@ -237,46 +237,4 @@
       {% endif %}
     </section>
   {% endif %}
-
-  {% if user.role == 'engineer' %}
-    <section class="panel" aria-labelledby="audit-title">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">Engineer view / UTC</p>
-          <h2 id="audit-title">Audit events</h2>
-        </div>
-      </div>
-      {% if events %}
-        <p class="section-note">Recent lab events at page load. Scroll the table if needed to see all fields.</p>
-        <div class="table-scroll" role="region" aria-label="Audit event table" tabindex="0">
-          <table class="audit-table">
-            <thead>
-              <tr>
-                <th scope="col">Time (UTC)</th>
-                <th scope="col">Layer / action</th>
-                <th scope="col">Outcome</th>
-                <th scope="col">Actor</th>
-                <th scope="col">Asset</th>
-                <th scope="col">Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for event in events %}
-                <tr class="{% if event.outcome == 'denied' %}audit-row--denied{% endif %}">
-                  <td>{{ utc_time(event.timestamp) }}</td>
-                  <td><span class="audit-layer">{{ event.layer }}</span> {{ event.action }}</td>
-                  <td>{{ event.outcome }}</td>
-                  <td>{{ event.actor or 'Not recorded' }}</td>
-                  <td class="mono">{{ event.asset or 'Not recorded' }}</td>
-                  <td>{{ event.detail }}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      {% else %}
-        <p class="section-note">No audit events to show.</p>
-      {% endif %}
-    </section>
-  {% endif %}
 {% endblock %}
