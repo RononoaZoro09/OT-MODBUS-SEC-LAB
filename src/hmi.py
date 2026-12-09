@@ -177,26 +177,22 @@ def create_app(root, modbus_port=PORT):
                 return render_template("login.html", totp_required=False), 401
 
             # Password correct. If TOTP is enrolled, auto-generate a temporary
-            # login code. Show it to the user logging in (single-machine labs
-            # can't easily keep SOC and user sessions open in separate tabs),
-            # and audit it to the SOC so there's still an accountability trail.
+            # login code and notify the SOC. The code is shown only on the SOC
+            # dashboard (Pending Login Codes panel) so the SOC can share it
+            # out-of-band (phone/radio). Never display it on the login page
+            # itself — that would defeat MFA in a real corporate environment.
             secret = state.get_totp_secret(username)
             if secret:
-                code = None
                 try:
-                    code = state.auto_generate_temp_code(username)[0]
+                    state.auto_generate_temp_code(username)
                 except Conflict:
                     pass
                 session["pending_totp_user"] = username
-                if code:
-                    flash(
-                        f"Your temporary login code is: <strong>{code}</strong>. "
-                        f"Enter it below. Code expires in 5 minutes. "
-                        f"(The SOC has been notified for accountability.)",
-                        "info",
-                    )
-                else:
-                    flash("Enter your authentication code (from your app or from the SOC).", "info")
+                flash(
+                    f"A temporary login code has been generated and the SOC has been notified. "
+                    f"Contact the SOC to receive your code. Code expires in 5 minutes.",
+                    "info",
+                )
                 return render_template("login.html", totp_required=True, username=username), 200
 
             token = state.new_session(username, stored)
