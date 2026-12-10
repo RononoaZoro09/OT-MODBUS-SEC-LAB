@@ -8,6 +8,7 @@ services:
              python src/ot_setup.py set-user soc --role soc --password ${OT_SOC_PASSWORD:-SocPass1234567890}"
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
     environment:
       - OT_PLC_01_IP=10.40.0.11
       - OT_PLC_02_IP=10.40.0.12
@@ -63,6 +64,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   plc-02:
     build: .
@@ -84,6 +86,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   plc-03:
     build: .
@@ -105,6 +108,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   plc-04:
     build: .
@@ -126,6 +130,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   rtu-01:
     build: .
@@ -147,6 +152,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   rtu-02:
     build: .
@@ -168,6 +174,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   rtu-03:
     build: .
@@ -189,6 +196,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   rtu-04:
     build: .
@@ -210,6 +218,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   rtu-05:
     build: .
@@ -231,6 +240,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   rtu-06:
     build: .
@@ -252,6 +262,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   sis-01:
     build: .
@@ -273,6 +284,7 @@ services:
       - OT_AUDIT_LOGGER_PORT=9900
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   hmi:
     build: .
@@ -314,6 +326,7 @@ services:
       - "8443:8443"
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
 
   client:
     build: .
@@ -348,6 +361,7 @@ services:
       - OT_WORKLOAD_HMI_CONTROL_IP=10.30.0.50
     volumes:
       - ot-lab:/app/.ot-lab
+      - ./src:/app/src:ro
     tty: true
     stdin_open: true
 
@@ -361,6 +375,7 @@ services:
         ipv4_address: 10.30.0.100
     volumes:
       - audit-db:/audit
+      - ./src:/app/src:ro
 
 networks:
   z2-net:

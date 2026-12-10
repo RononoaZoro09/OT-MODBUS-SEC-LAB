@@ -92,7 +92,7 @@ def create_app(root, modbus_port=PORT):
     @app.errorhandler(sqlite3.Error)
     def database_unavailable(exc):
         app.logger.error("Lab database unavailable: %s", exc)
-        return "Lab database unavailable. No automatic retry; check the ledger before resubmitting.", 503
+        return "Project database unavailable. No automatic retry; check the ledger before resubmitting.", 503
 
     def require_role(*roles):
         def decorate(view):

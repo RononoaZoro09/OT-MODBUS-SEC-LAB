@@ -5,9 +5,9 @@
 
 {% block content %}
   <section class="panel sign-in-panel" aria-labelledby="sign-in-title">
-    <p class="eyebrow">Loopback lab / Account access</p>
+    <p class="eyebrow">Loopback project / Account access</p>
     <h1 id="sign-in-title">Sign in</h1>
-    <p class="muted">Use your assigned lab account to open the simulated control room.</p>
+    <p class="muted">Use your assigned project account to open the simulated control room.</p>
 
     <form class="sign-in-form" method="post" action="{{ url_for('login') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
