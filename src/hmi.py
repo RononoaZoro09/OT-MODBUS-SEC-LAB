@@ -383,6 +383,81 @@ def create_app(root, modbus_port=PORT):
             flash(str(exc), "error")
         return redirect(url_for("soc_dashboard"))
 
+    # --- PLC provisioning (scaling) routes ---------------------------------
+
+    @app.route("/plc-requests", methods=["GET", "POST"])
+    @require_role("operator", "engineer")
+    def plc_requests():
+        if request.method == "POST":
+            who = g.user["username"]
+            asset_name = request.form.get("asset_name", "").strip()
+            ip = request.form.get("ip", "").strip()
+            zone = request.form.get("zone", "").strip()
+            label = request.form.get("label", "").strip()
+            reason = request.form.get("reason", "").strip()
+            try:
+                request_id = state.request_plc(who, asset_name, ip, zone, label, reason)
+                flash(f"PLC provisioning request #{request_id} submitted for engineering evaluation.", "success")
+            except Conflict as exc:
+                state.audit("web", "plc_request", "denied", who, asset_name, str(exc))
+                flash(str(exc), "error")
+            return redirect(url_for("plc_requests"))
+
+        requests = state.get_plc_requests()
+        return render_template("plc_requests.html", requests=requests)
+
+    @app.post("/plc-requests/<int:request_id>/evaluate")
+    @require_role("engineer")
+    def plc_evaluate(request_id):
+        who = g.user["username"]
+        action = request.form.get("action", "").strip()
+        notes = request.form.get("notes", "").strip()
+        try:
+            new_state = state.evaluate_plc(request_id, who, action, notes)
+            flash(f"PLC request #{request_id} {new_state}.", "success")
+        except Conflict as exc:
+            state.audit("web", "plc_evaluate", "denied", who, str(request_id), str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("plc_requests"))
+
+    @app.post("/plc-requests/<int:request_id>/provision")
+    @require_role("engineer")
+    def plc_provision(request_id):
+        who = g.user["username"]
+        notes = request.form.get("notes", "").strip()
+        try:
+            state.provision_plc(request_id, who, notes)
+            flash(f"PLC request #{request_id} provisioned by engineering.", "success")
+        except Conflict as exc:
+            state.audit("web", "plc_provision", "denied", who, str(request_id), str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("plc_requests"))
+
+    @app.post("/plc-requests/<int:request_id>/validate")
+    @require_role("operator")
+    def plc_validate(request_id):
+        who = g.user["username"]
+        automated = request.form.get("automated") == "1"
+        try:
+            new_state = state.validate_plc(request_id, who, automated)
+            flash(f"PLC request #{request_id} moved to {new_state}.", "success")
+        except Conflict as exc:
+            state.audit("web", "plc_validate", "denied", who, str(request_id), str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("plc_requests"))
+
+    @app.post("/plc-requests/<int:request_id>/activate")
+    @require_role("engineer")
+    def plc_activate(request_id):
+        who = g.user["username"]
+        try:
+            state.activate_plc(request_id, who)
+            flash(f"PLC request #{request_id} activated and taking control.", "success")
+        except Conflict as exc:
+            state.audit("web", "plc_activate", "denied", who, str(request_id), str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("plc_requests"))
+
     # --- Engineer user management routes ------------------------------
 
     @app.route("/users", methods=["GET"])

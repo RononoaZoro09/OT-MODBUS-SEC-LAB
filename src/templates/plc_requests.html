@@ -1,0 +1,130 @@
+{% extends 'base.html' %}
+
+{% block title %}PLC Provisioning{% endblock %}
+{% block main_class %}plc-requests{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
+{% endblock %}
+
+{% block content %}
+  <section class="panel" aria-labelledby="plc-title">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Infrastructure Scaling</p>
+        <h1 id="plc-title">PLC Provisioning</h1>
+      </div>
+      <span class="badge">Operator / Engineer Role</span>
+    </div>
+
+    <div class="panel-body">
+      <p class="section-note">Request a new PLC (pump) when production requirements change. Engineering evaluates, provisions, and validates before the PLC takes control.</p>
+
+      {% if user.role == 'operator' %}
+      <div class="soc-grid">
+        <div class="soc-card">
+          <h3>Request New PLC</h3>
+          <form method="post" action="{{ url_for('plc_requests') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+              <label for="asset_name">Asset name</label>
+              <input id="asset_name" name="asset_name" type="text" required placeholder="PLC-05" maxlength="32">
+              <small>Unique asset identifier.</small>
+            </div>
+            <div class="field">
+              <label for="ip">IP address</label>
+              <input id="ip" name="ip" type="text" required placeholder="10.40.0.15">
+              <small>Management IP on its zone network.</small>
+            </div>
+            <div class="field">
+              <label for="zone">Zone</label>
+              <select id="zone" name="zone" required>
+                <option value="Z3">Z3 Process control</option>
+                <option value="Z2">Z2 SCADA</option>
+                <option value="Z4">Z4 Safety</option>
+                <option value="Z5">Z5 Field / remote</option>
+              </select>
+              <small>Network zone for the new PLC.</small>
+            </div>
+            <div class="field">
+              <label for="label">Label</label>
+              <input id="label" name="label" type="text" required placeholder="Booster pump">
+              <small>Human-readable equipment label.</small>
+            </div>
+            <div class="field">
+              <label for="reason">Reason</label>
+              <input id="reason" name="reason" type="text" required placeholder="Production requirements changed...">
+              <small>Why a new PLC is needed.</small>
+            </div>
+            <button class="button button--primary" type="submit">Request Provisioning</button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="soc-card">
+        <h3>Provisioning Requests</h3>
+        <table class="audit-table" style="min-width: 100%;">
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Asset</th>
+              <th scope="col">IP</th>
+              <th scope="col">Zone</th>
+              <th scope="col">Label</th>
+              <th scope="col">Requested by</th>
+              <th scope="col">State</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in requests %}
+            <tr>
+              <td class="mono">#{{ r.id }}</td>
+              <td class="mono">{{ r.asset_name }}</td>
+              <td class="mono">{{ r.ip }}</td>
+              <td>{{ r.zone }}</td>
+              <td>{{ r.label }}</td>
+              <td class="mono">{{ r.requested_by }}</td>
+              <td><span class="badge state--{{ r.state }}">{{ r.state }}</span></td>
+              <td>
+                {% if user.role == 'engineer' and r.state == 'pending' %}
+                  <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="action" value="approve">
+                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Approve</button>
+                  </form>
+                  <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" style="display:inline;margin-left:0.25rem;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="action" value="revoke">
+                    <button class="button" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Revoke</button>
+                  </form>
+                {% elif user.role == 'engineer' and r.state == 'approved' %}
+                  <form method="post" action="{{ url_for('plc_provision', request_id=r.id) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Provision</button>
+                  </form>
+                {% elif user.role == 'operator' and r.state == 'provisioned' %}
+                  <form method="post" action="{{ url_for('plc_validate', request_id=r.id) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="automated" value="1">
+                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Validate (auto)</button>
+                  </form>
+                {% elif user.role == 'engineer' and r.state == 'validated' %}
+                  <form method="post" action="{{ url_for('plc_activate', request_id=r.id) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Activate</button>
+                  </form>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="8" class="muted">No PLC provisioning requests.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+{% endblock %}

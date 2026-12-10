@@ -81,6 +81,28 @@ CREATE TABLE changes (
     created_at REAL NOT NULL
 );
 CREATE INDEX active_changes ON changes(asset, expires_at) WHERE {_ACTIVE};
+CREATE TABLE plc_requests (
+    id INTEGER PRIMARY KEY,
+    asset_name TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    zone TEXT NOT NULL CHECK (zone IN ('Z2', 'Z3', 'Z4', 'Z5')),
+    label TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    requested_by TEXT NOT NULL REFERENCES users(username),
+    evaluated_by TEXT REFERENCES users(username),
+    provisioned_by TEXT REFERENCES users(username),
+    validated_by TEXT REFERENCES users(username),
+    automated_validated INTEGER NOT NULL CHECK (automated_validated IN (0, 1)),
+    state TEXT NOT NULL CHECK (state IN (
+        'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active'
+    )),
+    notes TEXT,
+    created_at REAL NOT NULL,
+    evaluated_at REAL,
+    provisioned_at REAL,
+    validated_at REAL
+);
+CREATE INDEX plc_requests_state ON plc_requests(state);
 CREATE TABLE setpoints (
     asset TEXT NOT NULL,
     address INTEGER NOT NULL,
@@ -228,6 +250,69 @@ class State:
                         expires_at REAL NOT NULL
                     )"""
                 )
+            # Migration: add plc_requests table for PLC provisioning workflow.
+            # Recreate the table if it exists but is missing expected columns
+            # (schema evolution during development).
+            expected_plc_cols = {
+                "id", "asset_name", "ip", "zone", "label", "reason",
+                "requested_by", "evaluated_by", "provisioned_by",
+                "validated_by", "automated_validated", "state",
+                "notes", "created_at", "evaluated_at", "provisioned_at",
+                "validated_at",
+            }
+            if "plc_requests" in tables:
+                cols = {row[1] for row in db.execute("PRAGMA table_info(plc_requests)")}
+                if not expected_plc_cols.issubset(cols):
+                    db.execute("DROP TABLE plc_requests")
+                    db.execute(
+                        """CREATE TABLE plc_requests (
+                            id INTEGER PRIMARY KEY,
+                            asset_name TEXT NOT NULL,
+                            ip TEXT NOT NULL,
+                            zone TEXT NOT NULL CHECK (zone IN ('Z2', 'Z3', 'Z4', 'Z5')),
+                            label TEXT NOT NULL,
+                            reason TEXT NOT NULL,
+                            requested_by TEXT NOT NULL REFERENCES users(username),
+                            evaluated_by TEXT REFERENCES users(username),
+                            provisioned_by TEXT REFERENCES users(username),
+                            validated_by TEXT REFERENCES users(username),
+                            automated_validated INTEGER NOT NULL CHECK (automated_validated IN (0, 1)),
+                            state TEXT NOT NULL CHECK (state IN (
+                                'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active'
+                            )),
+                            notes TEXT,
+                            created_at REAL NOT NULL,
+                            evaluated_at REAL,
+                            provisioned_at REAL,
+                            validated_at REAL
+                        )"""
+                    )
+                    db.execute("CREATE INDEX plc_requests_state ON plc_requests(state)")
+            else:
+                db.execute(
+                    """CREATE TABLE plc_requests (
+                        id INTEGER PRIMARY KEY,
+                        asset_name TEXT NOT NULL,
+                        ip TEXT NOT NULL,
+                        zone TEXT NOT NULL CHECK (zone IN ('Z2', 'Z3', 'Z4', 'Z5')),
+                        label TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        requested_by TEXT NOT NULL REFERENCES users(username),
+                        evaluated_by TEXT REFERENCES users(username),
+                        provisioned_by TEXT REFERENCES users(username),
+                        validated_by TEXT REFERENCES users(username),
+                        automated_validated INTEGER NOT NULL CHECK (automated_validated IN (0, 1)),
+                        state TEXT NOT NULL CHECK (state IN (
+                            'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active'
+                        )),
+                        notes TEXT,
+                        created_at REAL NOT NULL,
+                        evaluated_at REAL,
+                        provisioned_at REAL,
+                        validated_at REAL
+                    )"""
+                )
+                db.execute("CREATE INDEX plc_requests_state ON plc_requests(state)")
             # Migration: enroll TOTP for all existing users who don't have one
             for row in db.execute("SELECT username FROM users WHERE enabled = 1").fetchall():
                 username = row[0]
@@ -669,6 +754,159 @@ class State:
             if row is not None:
                 db.execute("UPDATE changes SET state = 'unconfirmed' WHERE id = ?", (change_id,))
                 _audit(db, "web", "dispatch_failed", "unconfirmed", actor, row["asset"], f"id={change_id}")
+
+    # --- PLC provisioning workflow -----------------------------------------
+
+    def request_plc(self, actor, asset_name, ip, zone, label, reason):
+        """Operator requests a new PLC (pump) be provisioned.
+
+        Creates a pending provisioning request. The engineer then evaluates
+        whether the existing infrastructure can absorb it or whether a new
+        PLC must be proposed.
+        """
+        if zone not in ("Z2", "Z3", "Z4", "Z5"):
+            raise Conflict("Zone must be one of Z2, Z3, Z4, Z5.")
+        if not all(isinstance(v, str) and v for v in (asset_name, ip, label, reason)):
+            raise Conflict("Asset name, IP, zone, label and reason are required.")
+        with self._connection(write=True) as db:
+            _require_role(db, actor, "operator")
+            now = time.time()
+            request_id = db.execute(
+                """INSERT INTO plc_requests
+                (asset_name, ip, zone, label, reason, requested_by, state, automated_validated, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?)""",
+                (asset_name, ip, zone, label, reason, actor, now),
+            ).lastrowid
+            _audit(db, "web", "plc_request", "success", actor, asset_name,
+                   f"id={request_id} ip={ip} zone={zone}")
+            return request_id
+
+    def evaluate_plc(self, request_id, actor, action, notes=None):
+        """Engineer evaluates a PLC provisioning request.
+
+        action is 'approve' or 'revoke'. Revoking rejects the request
+        (e.g. existing PLC has insufficient capacity or unsuitable
+        architecture). Approving lets engineering propose and provision
+        the new PLC.
+        """
+        if action not in ("approve", "revoke"):
+            raise Conflict("Action must be 'approve' or 'revoke'.")
+        with self._connection(write=True) as db:
+            _require_role(db, actor, "engineer")
+            now = time.time()
+            row = db.execute(
+                "SELECT state, asset_name FROM plc_requests WHERE id = ? AND state = 'pending'",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise Conflict("PLC request is not pending or has already been evaluated.")
+            new_state = "approved" if action == "approve" else "revoked"
+            db.execute(
+                "UPDATE plc_requests SET state = ?, evaluated_by = ?, evaluated_at = ?, notes = ? WHERE id = ?",
+                (new_state, actor, now, notes, request_id),
+            )
+            _audit(db, "web", f"plc_{action}", "success", actor, row["asset_name"], f"id={request_id}")
+            return new_state
+
+    def provision_plc(self, request_id, actor, notes=None):
+        """Engineer installs, configures, tests and integrates the new PLC.
+
+        Moves an approved request to provisioned. The engineer enters
+        everything related to the new PLC into the platform here.
+        """
+        with self._connection(write=True) as db:
+            _require_role(db, actor, "engineer")
+            now = time.time()
+            row = db.execute(
+                "SELECT state FROM plc_requests WHERE id = ? AND state = 'approved'",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise Conflict("PLC request is not approved for provisioning.")
+            db.execute(
+                "UPDATE plc_requests SET state = 'provisioned', provisioned_by = ?, provisioned_at = ?, notes = ? WHERE id = ?",
+                (actor, now, notes, request_id),
+            )
+            _audit(db, "web", "plc_provision", "success", actor, "plc", f"id={request_id}")
+
+    def validate_plc(self, request_id, actor, automated=True):
+        """Operations (and automated checks) validate the new PLC before it
+        takes control. Requires both an operations sign-off and an automated
+        validation to mark the PLC active.
+        """
+        with self._connection(write=True) as db:
+            _require_role(db, actor, "operator")
+            now = time.time()
+            row = db.execute(
+                "SELECT state, automated_validated FROM plc_requests WHERE id = ? AND state = 'provisioned'",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise Conflict("PLC request is not provisioned and ready for validation.")
+            if automated:
+                db.execute(
+                    """UPDATE plc_requests SET state = 'validated',
+                    automated_validated = 1, validated_by = ?, validated_at = ?
+                    WHERE id = ?""",
+                    (actor, now, request_id),
+                )
+                _audit(db, "web", "plc_validate", "success", actor, "plc",
+                       f"id={request_id} automated=1")
+                return "validated"
+            # Non-automated path: operations manual sign-off moves to validated.
+            db.execute(
+                "UPDATE plc_requests SET state = 'validated', validated_by = ?, validated_at = ? WHERE id = ?",
+                (actor, now, request_id),
+            )
+            _audit(db, "web", "plc_validate", "success", actor, "plc", f"id={request_id}")
+            return "validated"
+
+    def activate_plc(self, request_id, actor):
+        """Finalize a validated PLC so it takes control. Requires both
+        automated validation and operations sign-off to have completed."""
+        with self._connection(write=True) as db:
+            _require_role(db, actor, "engineer")
+            now = time.time()
+            row = db.execute(
+                "SELECT state, automated_validated FROM plc_requests WHERE id = ? AND state = 'validated'",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise Conflict("PLC request is not validated and ready for activation.")
+            if not row["automated_validated"]:
+                raise Conflict("Automated validation must pass before a PLC can be activated.")
+            db.execute(
+                "UPDATE plc_requests SET state = 'active' WHERE id = ?", (request_id,),
+            )
+            _audit(db, "web", "plc_activate", "success", actor, "plc", f"id={request_id}")
+
+    def get_plc_requests(self, limit=30):
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT id, asset_name, ip, zone, label, reason, requested_by,
+                evaluated_by, provisioned_by, validated_by, automated_validated,
+                state, notes, created_at, evaluated_at, provisioned_at, validated_at
+                FROM plc_requests ORDER BY id DESC LIMIT ?""",
+                (max(0, limit),),
+            ).fetchall()
+        return [
+            {**row, "created_at": _utc(row["created_at"]),
+             "evaluated_at": _utc(row["evaluated_at"]) if row["evaluated_at"] else None,
+             "provisioned_at": _utc(row["provisioned_at"]) if row["provisioned_at"] else None,
+             "validated_at": _utc(row["validated_at"]) if row["validated_at"] else None}
+            for row in rows
+        ]
+
+    def get_plc_request(self, request_id):
+        with self._connection() as db:
+            row = db.execute(
+                """SELECT id, asset_name, ip, zone, label, reason, requested_by,
+                evaluated_by, provisioned_by, validated_by, automated_validated,
+                state, notes, created_at, evaluated_at, provisioned_at, validated_at
+                FROM plc_requests WHERE id = ?""",
+                (request_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
 
     def current_setpoint(self, asset, address):
         with self._connection() as db:

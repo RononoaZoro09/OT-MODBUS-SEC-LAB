@@ -38,6 +38,9 @@
             {% if user.role == 'engineer' %}
             <a class="button button--station" href="{{ url_for('users_dashboard') }}">User Management</a>
             {% endif %}
+            {% if user.role in ('operator', 'engineer') %}
+            <a class="button button--station" href="{{ url_for('plc_requests') }}">PLC Provisioning</a>
+            {% endif %}
           </div>
         {% endif %}
       </div>
