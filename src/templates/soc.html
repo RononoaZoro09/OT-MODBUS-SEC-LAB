@@ -35,9 +35,9 @@
               {% for u in users %}
               <tr>
                 <td class="mono">{{ u.username }}</td>
-                <td>{{ u.role }}</td>
-                <td>{{ 'Yes' if u.has_mfa else 'No' }}</td>
-                <td>{{ 'Enabled' if u.enabled else 'Disabled' }}</td>
+                <td class="mono">{{ u.role }}</td>
+                <td><span class="badge state--{% if u.has_mfa %}approved{% else %}pending{% endif %}">{{ 'Yes' if u.has_mfa else 'No' }}</span></td>
+                <td><span class="badge state--{% if u.enabled %}approved{% else %}alarm{% endif %}">{{ 'Enabled' if u.enabled else 'Disabled' }}</span></td>
               </tr>
               {% endfor %}
             </tbody>
@@ -90,7 +90,7 @@
           {% for pc in pending_codes %}
           <tr>
             <td class="mono">{{ pc.username }}</td>
-            <td>{{ 'Engineer' if pc.username == 'engineer' else 'Operator' }}</td>
+            <td class="mono">{{ 'Engineer' if pc.username == 'engineer' else 'Operator' }}</td>
             <td class="mono" style="font-size:1.15rem;letter-spacing:0.12em;"><strong>{{ pc.code }}</strong></td>
             <td>{{ '8-digit' if pc.code|length == 8 else '6-digit' }}</td>
             <td class="mono">{{ pc.expires_at }}</td>
@@ -125,9 +125,9 @@
         <tbody>
           {% for alert in alerts %}
           <tr class="audit-row--denied">
-            <td>{{ alert.timestamp }}</td>
+            <td class="mono">{{ alert.timestamp }}</td>
             <td><span class="audit-layer">{{ alert.layer }}</span> {{ alert.action }}</td>
-            <td>{{ alert.outcome }}</td>
+            <td class="mono"><span class="badge state--alarm">{{ alert.outcome }}</span></td>
             <td>{{ alert.actor or 'Not recorded' }}</td>
             <td class="mono">{{ alert.asset or 'Not recorded' }}</td>
             <td>{{ alert.detail }}</td>
@@ -162,9 +162,9 @@
         <tbody>
           {% for event in events %}
           <tr {% if event.outcome == 'denied' %}class="audit-row--denied"{% endif %}>
-            <td>{{ event.timestamp }}</td>
+            <td class="mono">{{ event.timestamp }}</td>
             <td><span class="audit-layer">{{ event.layer }}</span> {{ event.action }}</td>
-            <td>{{ event.outcome }}</td>
+            <td class="mono"><span class="badge state--{% if event.outcome == 'denied' %}alarm{% else %}approved{% endif %}">{{ event.outcome }}</span></td>
             <td>{{ event.actor or 'Not recorded' }}</td>
             <td class="mono">{{ event.asset or 'Not recorded' }}</td>
             <td>{{ event.detail }}</td>

@@ -628,6 +628,35 @@ table { width: 100%; border-collapse: collapse; }
   font-weight: 700;
 }
 
+/* ---------- SOC dashboard tables ---------- */
+.soc-table { width: 100%; border-collapse: collapse; }
+.soc-table th, .soc-table td {
+  padding: 0.62rem 0.55rem;
+  border-bottom: 1px solid var(--line-light);
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+}
+.soc-table thead {
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: var(--mono);
+}
+.soc-table tbody tr:nth-child(even) { background: var(--surface); }
+.soc-table tbody tr:hover { background: var(--selected); }
+
+.audit-table thead th {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: var(--mono);
+}
+
 /* ---------- Messages ---------- */
 .messages { display: grid; gap: 0.5rem; }
 
