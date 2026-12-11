@@ -400,7 +400,15 @@ def create_app(root, modbus_port=PORT):
             label = request.form.get("label", "").strip()
             reason = request.form.get("reason", "").strip()
             try:
-                request_id = state.request_plc(who, asset_name, ip, zone, label, reason)
+                register_count = int(request.form.get("register_count", "0") or 0)
+                writable_count = int(request.form.get("writable_count", "0") or 0)
+            except ValueError:
+                flash("Register count and writable count must be whole numbers.", "error")
+                return redirect(url_for("plc_requests"))
+            try:
+                request_id = state.request_plc(who, asset_name, ip, zone, label, reason,
+                                               register_count=register_count,
+                                               writable_count=writable_count)
                 flash(f"PLC provisioning request #{request_id} submitted for engineering evaluation.", "success")
             except Conflict as exc:
                 state.audit("web", "plc_request", "denied", who, asset_name, str(exc))
@@ -409,7 +417,8 @@ def create_app(root, modbus_port=PORT):
 
         requests = state.get_plc_requests()
         active_plcs = state.get_active_plcs()
-        return render_template("plc_requests.html", requests=requests, active_plcs=active_plcs)
+        shutdown_plcs = state.get_shutdown_plcs()
+        return render_template("plc_requests.html", requests=requests, active_plcs=active_plcs, shutdown_plcs=shutdown_plcs)
 
     @app.post("/plc-requests/<int:request_id>/evaluate")
     @require_role("engineer")
@@ -417,8 +426,15 @@ def create_app(root, modbus_port=PORT):
         who = g.user["username"]
         action = request.form.get("action", "").strip()
         notes = request.form.get("notes", "").strip()
+        writable_approved = request.form.get("writable_approved", "").strip()
+        writable_approved_val = None
+        if writable_approved == "1":
+            writable_approved_val = 1
+        elif writable_approved == "0":
+            writable_approved_val = 0
         try:
-            new_state = state.evaluate_plc(request_id, who, action, notes)
+            new_state = state.evaluate_plc(request_id, who, action, notes,
+                                           writable_approved=writable_approved_val)
             flash(f"PLC request #{request_id} {new_state}.", "success")
         except Conflict as exc:
             state.audit("web", "plc_evaluate", "denied", who, str(request_id), str(exc))
@@ -431,20 +447,16 @@ def create_app(root, modbus_port=PORT):
         who = g.user["username"]
         notes = request.form.get("notes", "").strip()
         writable_address = request.form.get("writable_address", "").strip()
-        writable_min = request.form.get("writable_min", "").strip()
-        writable_max = request.form.get("writable_max", "").strip()
-        is_writable = request.form.get("is_writable", "1") == "1"
+        writable_count = request.form.get("writable_count", "").strip()
         try:
             wa = int(writable_address) if writable_address else None
-            wmin = int(writable_min) if writable_min else None
-            wmax = int(writable_max) if writable_max else None
+            wc = int(writable_count) if writable_count else None
         except ValueError:
-            flash("Register address, min and max must be whole numbers.", "error")
+            flash("Register address and writable count must be whole numbers.", "error")
             return redirect(url_for("plc_requests"))
         try:
             state.provision_plc(request_id, who, notes,
-                                writable_address=wa, writable_min=wmin,
-                                writable_max=wmax, is_writable=1 if is_writable else 0)
+                                writable_address=wa, writable_count=wc)
             flash(f"PLC request #{request_id} provisioned by engineering.", "success")
         except Conflict as exc:
             state.audit("web", "plc_provision", "denied", who, str(request_id), str(exc))
@@ -475,12 +487,11 @@ def create_app(root, modbus_port=PORT):
             if row and row["state"] == "active":
                 readers = ("scada", "hmi", "eng")
                 points = []
-                if row["is_writable"]:
+                if row.get("writable_count") and row.get("writable_count") > 0:
                     points.append((f"{row['label']} setpoint", "units"))
                     WRITABLE[row["asset_name"]] = (
-                        row["writable_address"] or 1,
-                        row["writable_min"] or 0,
-                        row["writable_max"] or 100,
+                        row.get("writable_address") or 1,
+                        row.get("writable_count") or 1,
                     )
                 points.append((f"{row['label']} status", "units"))
                 ASSETS[row["asset_name"]] = dict(
@@ -511,6 +522,37 @@ def create_app(root, modbus_port=PORT):
             flash(f"PLC request #{request_id} shut down and removed from service.", "success")
         except Conflict as exc:
             state.audit("web", "plc_shutdown", "denied", who, str(request_id), str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("plc_requests"))
+
+    @app.post("/plc-requests/<int:request_id>/enable")
+    @require_role("engineer")
+    def plc_enable(request_id):
+        who = g.user["username"]
+        try:
+            state.enable_plc(request_id, who)
+            # Restore the PLC in the running system so it appears
+            # in the process-control console again.
+            req = state.get_plc_request(request_id)
+            if req and req["state"] == "active":
+                readers = ("scada", "hmi", "eng")
+                points = []
+                if req.get("writable_count") and req.get("writable_count") > 0:
+                    points.append((f"{req['label']} setpoint", "units"))
+                    WRITABLE[req["asset_name"]] = (
+                        req.get("writable_address") or 1,
+                        req.get("writable_count") or 1,
+                    )
+                points.append((f"{req['label']} status", "units"))
+                ASSETS[req["asset_name"]] = dict(
+                    ip=req["ip"], zone=req["zone"], label=req["label"],
+                    readers=readers, points=points,
+                )
+                flash(f"PLC request #{request_id} enabled and back in service.", "success")
+            else:
+                flash(f"PLC request #{request_id} enabled.", "success")
+        except Conflict as exc:
+            state.audit("web", "plc_enable", "denied", who, str(request_id), str(exc))
             flash(str(exc), "error")
         return redirect(url_for("plc_requests"))
 
@@ -569,6 +611,18 @@ def create_app(root, modbus_port=PORT):
             flash(f"Account {username} disabled.", "success")
         except Conflict as exc:
             state.audit("web", "user_disable", "denied", who, username, str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("soc_dashboard"))
+
+    @app.route("/users/<username>/enable", methods=["POST"])
+    @require_role("soc")
+    def users_enable(username):
+        who = g.user["username"]
+        try:
+            state.enable_user(username, actor=who)
+            flash(f"Account {username} enabled.", "success")
+        except Conflict as exc:
+            state.audit("web", "user_enable", "denied", who, username, str(exc))
             flash(str(exc), "error")
         return redirect(url_for("soc_dashboard"))
 

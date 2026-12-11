@@ -55,6 +55,16 @@
               <input id="reason" name="reason" type="text" required placeholder="Production requirements changed...">
               <small>Why a new PLC is needed.</small>
             </div>
+            <div class="field">
+              <label for="register_count">Total registers</label>
+              <input id="register_count" name="register_count" type="number" min="1" required placeholder="4">
+              <small>How many holding registers this PLC has.</small>
+            </div>
+            <div class="field">
+              <label for="writable_count">Writable registers</label>
+              <input id="writable_count" name="writable_count" type="number" min="0" required placeholder="1">
+              <small>How many of those registers operators can write to.</small>
+            </div>
             <button class="button button--primary" type="submit">Request Provisioning</button>
           </form>
         </div>
@@ -71,6 +81,7 @@
               <th scope="col">IP</th>
               <th scope="col">Zone</th>
               <th scope="col">Label</th>
+              <th scope="col">Regs / Writable</th>
               <th scope="col">Requested by</th>
               <th scope="col">State</th>
               <th scope="col">Actions</th>
@@ -84,6 +95,7 @@
               <td class="mono">{{ r.ip }}</td>
               <td>{{ r.zone }}</td>
               <td>{{ r.label }}</td>
+              <td class="mono">{{ r.register_count or '-' }} / {{ r.writable_count or '-' }}</td>
               <td class="mono">{{ r.requested_by }}</td>
               <td><span class="badge state--{{ r.state }}">{{ r.state }}</span></td>
               <td>
@@ -91,25 +103,33 @@
                   <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" style="display:inline;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <input type="hidden" name="action" value="approve">
-                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Approve</button>
+                    <label class="field" style="margin:0;display:inline-block;margin-right:0.35rem;">
+                      <input name="writable_approved" type="checkbox" {% if r.writable_count and r.writable_count > 0 %}checked{% endif %}>
+                      Approve writable registers
+                    </label>
+                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Approve</button>
                   </form>
                   <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" style="display:inline;margin-left:0.25rem;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <input type="hidden" name="action" value="revoke">
                     <button class="button" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Revoke</button>
                   </form>
+                  {% if r.register_count or r.writable_count %}
+                  <p class="section-note" style="font-size:0.78rem;">Requested: {{ r.register_count }} regs, {{ r.writable_count or 0 }} writable</p>
+                  {% endif %}
                 {% elif user.role == 'engineer' and r.state == 'approved' %}
                   <form method="post" action="{{ url_for('plc_provision', request_id=r.id) }}" style="display:inline;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <label class="field" style="margin:0;display:inline-block;margin-right:0.35rem;">
-                      <input name="is_writable" type="checkbox" checked>
-                      Writable register
-                    </label>
+                    <div class="field" style="display:inline-block;margin-right:0.35rem;">
+                      <label for="writable_address-{{ r.id }}">Start addr:</label>
+                      <input id="writable_address-{{ r.id }}" name="writable_address" type="number" min="1" value="1" style="width:4rem;">
+                    </div>
+                    <div class="field" style="display:inline-block;margin-right:0.35rem;">
+                      <label for="writable_count-{{ r.id }}">Writable regs:</label>
+                      <input id="writable_count-{{ r.id }}" name="writable_count" type="number" min="0" value="{{ r.writable_count or 0 }}" style="width:4rem;">
+                    </div>
                     <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Provision</button>
                   </form>
-                  {% if r.writable_address %}
-                  <p class="section-note" style="font-size:0.78rem;">Requested register: addr {{ r.writable_address }}, {{ r.writable_min }}..{{ r.writable_max }}, writable={{ r.is_writable }}</p>
-                  {% endif %}
                 {% elif user.role == 'operator' and r.state == 'provisioned' %}
                   <form method="post" action="{{ url_for('plc_validate', request_id=r.id) }}" style="display:inline;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -126,13 +146,18 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button class="button" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Shut down</button>
                   </form>
+                {% elif user.role == 'engineer' and r.state == 'shutdown' %}
+                  <form method="post" action="{{ url_for('plc_enable', request_id=r.id) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Enable</button>
+                  </form>
                 {% else %}
                   <span class="muted">—</span>
                 {% endif %}
               </td>
             </tr>
             {% else %}
-            <tr><td colspan="8" class="muted">No PLC provisioning requests.</td></tr>
+            <tr><td colspan="9" class="muted">No PLC provisioning requests.</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -140,9 +165,9 @@
 
       {% if user.role == 'engineer' %}
       <div class="soc-card">
-        <h3>Shut Down Active PLC</h3>
-        <p class="section-note">Select an active PLC to remove it from service. This takes it out of the process-control console.</p>
-        <form method="post" action="{{ url_for('plc_shutdown', request_id=0) }}" style="display:inline;">
+        <h3>Shut Down / Enable Active PLC</h3>
+        <p class="section-note">Select an active PLC to shut it down, or a shutdown PLC to bring it back.</p>
+        <form method="post" action="{{ url_for('plc_shutdown', request_id=0) }}" style="display:inline;margin-right:1rem;">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <label class="field" style="margin:0;display:inline-block;margin-right:0.35rem;">
             Active PLC:
@@ -153,6 +178,18 @@
             </select>
           </label>
           <button class="button" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Shut down</button>
+        </form>
+        <form method="post" action="{{ url_for('plc_enable', request_id=0) }}" style="display:inline;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <label class="field" style="margin:0;display:inline-block;margin-right:0.35rem;">
+            Shutdown PLC:
+            <select name="request_id" style="font-size:0.85rem;">
+              {% for r in shutdown_plcs %}
+              <option value="{{ r.id }}">{{ r.asset_name }} ({{ r.label }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Enable</button>
         </form>
       </div>
       {% endif %}

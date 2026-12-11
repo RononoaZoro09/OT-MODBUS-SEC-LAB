@@ -45,6 +45,11 @@
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button class="button" type="submit" style="padding:0.2rem 0.4rem;font-size:0.78rem;" onclick="return confirm('Disable account {{ u.username }}?')">Disable</button>
                   </form>
+                  {% elif not u.enabled and u.role != 'soc' %}
+                  <form method="post" action="{{ url_for('users_enable', username=u.username) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button button--primary" type="submit" style="padding:0.2rem 0.4rem;font-size:0.78rem;" onclick="return confirm('Enable account {{ u.username }}?')">Enable</button>
+                  </form>
                   {% else %}
                   <span class="muted">—</span>
                   {% endif %}
