@@ -114,7 +114,9 @@
   if (saved === 'dark') {
     document.documentElement.setAttribute('data-theme', 'dark');
     toggle.setAttribute('aria-pressed', 'true');
-    toggle.textContent = 'Light theme';
+    toggle.textContent = '☀️';
+  } else {
+    toggle.textContent = '🌙';
   }
 
   toggle.addEventListener('click', function () {
@@ -122,12 +124,12 @@
     if (isDark) {
       document.documentElement.removeAttribute('data-theme');
       toggle.setAttribute('aria-pressed', 'false');
-      toggle.textContent = 'Dark theme';
+      toggle.textContent = '🌙';
       localStorage.setItem('ot-theme', 'light');
     } else {
       document.documentElement.setAttribute('data-theme', 'dark');
       toggle.setAttribute('aria-pressed', 'true');
-      toggle.textContent = 'Light theme';
+      toggle.textContent = '☀️';
       localStorage.setItem('ot-theme', 'dark');
     }
   });

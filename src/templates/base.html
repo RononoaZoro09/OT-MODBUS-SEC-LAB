@@ -19,7 +19,6 @@
         </div>
       </div>
       <div class="station-controls">
-        <span class="simulation-label">Simulation only</span>
         {% if user %}
           <div class="session">
             <div class="session-identity">
@@ -30,7 +29,7 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <button class="button button--station" type="submit">Sign out</button>
             </form>
-            <button class="button button--station" id="theme-toggle" type="button" aria-pressed="false">Dark theme</button>
+            <button class="button button--station" id="theme-toggle" type="button" aria-pressed="false">🌙</button>
             <a class="button button--station" href="{{ url_for('admin') }}">Main console</a>
             {% if user.role == 'soc' %}
             <a class="button button--station" href="{{ url_for('soc_dashboard') }}">SOC Console</a>

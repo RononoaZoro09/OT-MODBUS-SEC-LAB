@@ -185,17 +185,6 @@ time { overflow-wrap: anywhere; }
   font-family: var(--mono);
 }
 
-.simulation-label {
-  border: 1px solid #374151;
-  padding: 0.2rem 0.5rem;
-  color: #b9c0ca;
-  font: 600 0.65rem/1.4 var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  border-radius: var(--radius-sm);
-  background: #1f2937;
-}
-
 /* ---------- Buttons ---------- */
 .button {
   display: inline-flex;
@@ -740,7 +729,7 @@ table { width: 100%; border-collapse: collapse; }
   font-weight: 400;
 }
 
-/* Dark theme input visibility */
+/* Input visibility */
 [data-theme='dark'] .field input,
 [data-theme='dark'] .soc-card .field input,
 [data-theme='dark'] .sign-in-form input {
