@@ -94,7 +94,7 @@ CREATE TABLE plc_requests (
     validated_by TEXT REFERENCES users(username),
     automated_validated INTEGER NOT NULL CHECK (automated_validated IN (0, 1)),
     state TEXT NOT NULL CHECK (state IN (
-        'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active'
+        'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active', 'shutdown'
     )),
     notes TEXT,
     writable_address INTEGER,
@@ -283,7 +283,7 @@ class State:
                             validated_by TEXT REFERENCES users(username),
                             automated_validated INTEGER NOT NULL CHECK (automated_validated IN (0, 1)),
                             state TEXT NOT NULL CHECK (state IN (
-                                'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active'
+                                'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active', 'shutdown'
                             )),
                             notes TEXT,
                             writable_address INTEGER,
@@ -312,7 +312,7 @@ class State:
                         validated_by TEXT REFERENCES users(username),
                         automated_validated INTEGER NOT NULL CHECK (automated_validated IN (0, 1)),
                         state TEXT NOT NULL CHECK (state IN (
-                            'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active'
+                            'pending', 'evaluating', 'approved', 'revoked', 'provisioned', 'validating', 'validated', 'active', 'shutdown'
                         )),
                         notes TEXT,
                         writable_address INTEGER,
@@ -629,13 +629,13 @@ class State:
             ).fetchone()
         return dict(row) if row is not None else None
 
-    def disable_user(self, username):
+    def disable_user(self, username, actor=None):
         with self._connection(write=True) as db:
             updated = db.execute("UPDATE users SET enabled = 0 WHERE username = ? AND enabled = 1", (username,))
             if updated.rowcount != 1:
                 raise Conflict("No enabled account to disable.")
             _invalidate_user(db, username)
-            _audit(db, "local", "disable_user", "success", "local-admin", detail=f"username={username!r}")
+            _audit(db, "local", "disable_user", "success", actor or "local-admin", detail=f"username={username!r}")
 
     def new_session(self, username, password_hash):
         token = secrets.token_urlsafe(32)
@@ -770,50 +770,37 @@ class State:
 
     # --- PLC provisioning workflow -----------------------------------------
 
-    def request_plc(self, actor, asset_name, ip, zone, label, reason,
-                    writable_address=None, writable_min=None, writable_max=None,
-                    is_writable=1):
+    def request_plc(self, actor, asset_name, ip, zone, label, reason):
         """Operator requests a new PLC (pump) be provisioned.
 
-        Creates a pending provisioning request. The operator also specifies
-        the register they want to control (address + bounds). The engineer
-        later decides whether that register is writable or read-only.
+        Creates a pending provisioning request. The engineer then evaluates
+        whether the existing infrastructure can absorb it or whether a new
+        PLC must be proposed.
         """
         if zone not in ("Z2", "Z3", "Z4", "Z5"):
             raise Conflict("Zone must be one of Z2, Z3, Z4, Z5.")
         if not all(isinstance(v, str) and v for v in (asset_name, ip, label, reason)):
             raise Conflict("Asset name, IP, zone, label and reason are required.")
-        if writable_address is not None:
-            if not isinstance(writable_address, int) or writable_address < 1:
-                raise Conflict("Register address must be a positive integer.")
-            if writable_min is not None and writable_max is not None \
-                    and writable_min > writable_max:
-                raise Conflict("Register minimum must be <= maximum.")
         with self._connection(write=True) as db:
             _require_role(db, actor, "operator")
             now = time.time()
             request_id = db.execute(
                 """INSERT INTO plc_requests
                 (asset_name, ip, zone, label, reason, requested_by, state,
-                automated_validated, writable_address, writable_min,
-                writable_max, is_writable, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)""",
-                (asset_name, ip, zone, label, reason, actor,
-                 writable_address, writable_min, writable_max, is_writable, now),
+                automated_validated, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?)""",
+                (asset_name, ip, zone, label, reason, actor, now),
             ).lastrowid
             _audit(db, "web", "plc_request", "success", actor, asset_name,
                    f"id={request_id} ip={ip} zone={zone}")
             return request_id
 
-    def evaluate_plc(self, request_id, actor, action, notes=None,
-                     is_writable=None):
+    def evaluate_plc(self, request_id, actor, action, notes=None):
         """Engineer evaluates a PLC provisioning request.
 
         action is 'approve' or 'revoke'. Revoking rejects the request
         (e.g. existing PLC has insufficient capacity or unsuitable
-        architecture). Approving lets engineering propose and provision
-        the new PLC. When approving, the engineer decides whether the
-        requested register is writable or read-only.
+        architecture). Approving lets engineering proceed to provisioning.
         """
         if action not in ("approve", "revoke"):
             raise Conflict("Action must be 'approve' or 'revoke'.")
@@ -827,25 +814,28 @@ class State:
             if row is None:
                 raise Conflict("PLC request is not pending or has already been evaluated.")
             new_state = "approved" if action == "approve" else "revoked"
-            updates = ["state = ?", "evaluated_by = ?", "evaluated_at = ?", "notes = ?"]
-            params = [new_state, actor, now, notes]
-            if action == "approve":
-                updates.append("is_writable = ?")
-                params.append(1 if is_writable else 0)
-            params.append(request_id)
             db.execute(
-                f"UPDATE plc_requests SET {', '.join(updates)} WHERE id = ?",
-                params,
+                "UPDATE plc_requests SET state = ?, evaluated_by = ?, evaluated_at = ?, notes = ? WHERE id = ?",
+                (new_state, actor, now, notes, request_id),
             )
             _audit(db, "web", f"plc_{action}", "success", actor, row["asset_name"], f"id={request_id}")
             return new_state
 
-    def provision_plc(self, request_id, actor, notes=None):
+    def provision_plc(self, request_id, actor, notes=None,
+                      writable_address=None, writable_min=None, writable_max=None,
+                      is_writable=1):
         """Engineer installs, configures, tests and integrates the new PLC.
 
         Moves an approved request to provisioned. The engineer enters
-        everything related to the new PLC into the platform here.
+        everything related to the new PLC into the platform here, including
+        which register is writable and its bounds.
         """
+        if writable_address is not None:
+            if not isinstance(writable_address, int) or writable_address < 1:
+                raise Conflict("Register address must be a positive integer.")
+            if writable_min is not None and writable_max is not None \
+                    and writable_min > writable_max:
+                raise Conflict("Register minimum must be <= maximum.")
         with self._connection(write=True) as db:
             _require_role(db, actor, "engineer")
             now = time.time()
@@ -856,10 +846,16 @@ class State:
             if row is None:
                 raise Conflict("PLC request is not approved for provisioning.")
             db.execute(
-                "UPDATE plc_requests SET state = 'provisioned', provisioned_by = ?, provisioned_at = ?, notes = ? WHERE id = ?",
-                (actor, now, notes, request_id),
+                """UPDATE plc_requests SET state = 'provisioned',
+                provisioned_by = ?, provisioned_at = ?, notes = ?,
+                writable_address = ?, writable_min = ?, writable_max = ?,
+                is_writable = ? WHERE id = ?""",
+                (actor, now, notes, writable_address, writable_min,
+                 writable_max, 1 if is_writable else 0, request_id),
             )
-            _audit(db, "web", "plc_provision", "success", actor, "plc", f"id={request_id}")
+            _audit(db, "web", "plc_provision", "success", actor, "plc",
+                   f"id={request_id} addr={writable_address} "
+                   f"min={writable_min} max={writable_max} writable={is_writable}")
 
     def validate_plc(self, request_id, actor, automated=True):
         """Operations (and automated checks) validate the new PLC before it
@@ -921,6 +917,28 @@ class State:
             _audit(db, "web", "plc_activate", "success", actor, "plc", f"id={request_id}")
             return result
 
+    def shutdown_plc(self, request_id, actor):
+        """Engineer shuts down an active PLC, removing it from service.
+
+        Only an active PLC can be shut down. The request row is marked
+        'shutdown' and the PLC is removed from the running ASSETS/WRITABLE
+        maps by the HMI route.
+        """
+        with self._connection(write=True) as db:
+            _require_role(db, actor, "engineer")
+            now = time.time()
+            row = db.execute(
+                "SELECT state FROM plc_requests WHERE id = ? AND state = 'active'",
+                (request_id,),
+            ).fetchone()
+            if row is None:
+                raise Conflict("PLC is not active or has already been shut down.")
+            db.execute(
+                "UPDATE plc_requests SET state = 'shutdown' WHERE id = ?", (request_id,)
+            )
+            _audit(db, "web", "plc_shutdown", "success", actor, "plc", f"id={request_id}")
+            return True
+
     def get_plc_requests(self, limit=30):
         with self._connection() as db:
             rows = db.execute(
@@ -938,6 +956,18 @@ class State:
              "validated_at": _utc(row["validated_at"]) if row["validated_at"] else None}
             for row in rows
         ]
+
+    def get_active_plcs(self):
+        """Return all active PLC requests for shutdown selection."""
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT id, asset_name, ip, zone, label, reason, requested_by,
+                writable_address, writable_min, writable_max, is_writable,
+                state, created_at, validated_at
+                FROM plc_requests WHERE state = 'active'
+                ORDER BY created_at DESC""",
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_plc_request(self, request_id):
         with self._connection() as db:

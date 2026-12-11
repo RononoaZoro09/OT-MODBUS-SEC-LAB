@@ -399,23 +399,8 @@ def create_app(root, modbus_port=PORT):
             zone = request.form.get("zone", "").strip()
             label = request.form.get("label", "").strip()
             reason = request.form.get("reason", "").strip()
-            writable_address = request.form.get("writable_address", "").strip()
-            writable_min = request.form.get("writable_min", "").strip()
-            writable_max = request.form.get("writable_max", "").strip()
-            is_writable = request.form.get("is_writable", "1") == "1"
             try:
-                wa = int(writable_address) if writable_address else None
-                wmin = int(writable_min) if writable_min else None
-                wmax = int(writable_max) if writable_max else None
-            except ValueError:
-                flash("Register address, min and max must be whole numbers.", "error")
-                return redirect(url_for("plc_requests"))
-            try:
-                request_id = state.request_plc(
-                    who, asset_name, ip, zone, label, reason,
-                    writable_address=wa, writable_min=wmin, writable_max=wmax,
-                    is_writable=1 if is_writable else 0,
-                )
+                request_id = state.request_plc(who, asset_name, ip, zone, label, reason)
                 flash(f"PLC provisioning request #{request_id} submitted for engineering evaluation.", "success")
             except Conflict as exc:
                 state.audit("web", "plc_request", "denied", who, asset_name, str(exc))
@@ -423,7 +408,8 @@ def create_app(root, modbus_port=PORT):
             return redirect(url_for("plc_requests"))
 
         requests = state.get_plc_requests()
-        return render_template("plc_requests.html", requests=requests)
+        active_plcs = state.get_active_plcs()
+        return render_template("plc_requests.html", requests=requests, active_plcs=active_plcs)
 
     @app.post("/plc-requests/<int:request_id>/evaluate")
     @require_role("engineer")
@@ -431,10 +417,8 @@ def create_app(root, modbus_port=PORT):
         who = g.user["username"]
         action = request.form.get("action", "").strip()
         notes = request.form.get("notes", "").strip()
-        is_writable = request.form.get("is_writable", "1") == "1"
         try:
-            new_state = state.evaluate_plc(request_id, who, action, notes,
-                                           is_writable=1 if is_writable else 0)
+            new_state = state.evaluate_plc(request_id, who, action, notes)
             flash(f"PLC request #{request_id} {new_state}.", "success")
         except Conflict as exc:
             state.audit("web", "plc_evaluate", "denied", who, str(request_id), str(exc))
@@ -446,8 +430,21 @@ def create_app(root, modbus_port=PORT):
     def plc_provision(request_id):
         who = g.user["username"]
         notes = request.form.get("notes", "").strip()
+        writable_address = request.form.get("writable_address", "").strip()
+        writable_min = request.form.get("writable_min", "").strip()
+        writable_max = request.form.get("writable_max", "").strip()
+        is_writable = request.form.get("is_writable", "1") == "1"
         try:
-            state.provision_plc(request_id, who, notes)
+            wa = int(writable_address) if writable_address else None
+            wmin = int(writable_min) if writable_min else None
+            wmax = int(writable_max) if writable_max else None
+        except ValueError:
+            flash("Register address, min and max must be whole numbers.", "error")
+            return redirect(url_for("plc_requests"))
+        try:
+            state.provision_plc(request_id, who, notes,
+                                writable_address=wa, writable_min=wmin,
+                                writable_max=wmax, is_writable=1 if is_writable else 0)
             flash(f"PLC request #{request_id} provisioned by engineering.", "success")
         except Conflict as exc:
             state.audit("web", "plc_provision", "denied", who, str(request_id), str(exc))
@@ -498,6 +495,25 @@ def create_app(root, modbus_port=PORT):
             flash(str(exc), "error")
         return redirect(url_for("plc_requests"))
 
+    @app.post("/plc-requests/<int:request_id>/shutdown")
+    @require_role("engineer")
+    def plc_shutdown(request_id):
+        who = g.user["username"]
+        try:
+            state.shutdown_plc(request_id, who)
+            # Remove the PLC from the running system so it no longer appears
+            # in the process-control console.
+            req = state.get_plc_request(request_id)
+            if req and req["asset_name"] in ASSETS:
+                del ASSETS[req["asset_name"]]
+            if req and req["asset_name"] in WRITABLE:
+                del WRITABLE[req["asset_name"]]
+            flash(f"PLC request #{request_id} shut down and removed from service.", "success")
+        except Conflict as exc:
+            state.audit("web", "plc_shutdown", "denied", who, str(request_id), str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("plc_requests"))
+
     # --- Engineer user management routes ------------------------------
 
     @app.route("/users", methods=["GET"])
@@ -540,6 +556,21 @@ def create_app(root, modbus_port=PORT):
             state.audit("web", "user_create", "denied", who, username, str(exc))
             flash(str(exc), "error")
         return redirect(url_for("users_dashboard"))
+
+    @app.route("/users/<username>/disable", methods=["POST"])
+    @require_role("soc")
+    def users_disable(username):
+        who = g.user["username"]
+        if username == who:
+            flash("Cannot disable your own account.", "error")
+            return redirect(url_for("soc_dashboard"))
+        try:
+            state.disable_user(username, actor=who)
+            flash(f"Account {username} disabled.", "success")
+        except Conflict as exc:
+            state.audit("web", "user_disable", "denied", who, username, str(exc))
+            flash(str(exc), "error")
+        return redirect(url_for("soc_dashboard"))
 
     return app
 

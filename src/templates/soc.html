@@ -29,6 +29,7 @@
                 <th scope="col">Role</th>
                 <th scope="col">MFA</th>
                 <th scope="col">Status</th>
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -38,6 +39,16 @@
                 <td class="mono">{{ u.role }}</td>
                 <td><span class="badge state--{% if u.has_mfa %}approved{% else %}pending{% endif %}">{{ 'Yes' if u.has_mfa else 'No' }}</span></td>
                 <td><span class="badge state--{% if u.enabled %}approved{% else %}alarm{% endif %}">{{ 'Enabled' if u.enabled else 'Disabled' }}</span></td>
+                <td>
+                  {% if u.enabled and u.username != user.username and u.role != 'soc' %}
+                  <form method="post" action="{{ url_for('users_disable', username=u.username) }}" style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="button" type="submit" style="padding:0.2rem 0.4rem;font-size:0.78rem;" onclick="return confirm('Disable account {{ u.username }}?')">Disable</button>
+                  </form>
+                  {% else %}
+                  <span class="muted">—</span>
+                  {% endif %}
+                </td>
               </tr>
               {% endfor %}
             </tbody>
