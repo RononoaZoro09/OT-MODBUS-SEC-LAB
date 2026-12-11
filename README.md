@@ -1,19 +1,19 @@
 # IronSluice
 
-This is a training lab that simulates an oil and gas facility's control network. It shows how secure remote access to industrial equipment should work. Everything runs in containers on your machine. The PLCs, RTUs, safety system, and HMI are all fake. Nothing here talks to a real pipeline, wellhead, or factory.
+This is a training project that simulates an oil and gas facility's control network. It shows how secure remote access to industrial equipment should work. Everything runs in containers on your machine. The PLCs, RTUs, safety system, and HMI are all fake. Nothing here talks to a real pipeline, wellhead, or factory.
 
 ## What is inside
 
 | Folder | What it holds |
 |--------|---------------|
-| `src/` | The lab code: simulated PLCs, RTUs, safety system, HMI console, and the security rules that gate access |
+| `src/` | The project code: simulated PLCs, RTUs, safety system, HMI console, and the security rules that gate access |
 | `docs/` | Setup manual, operator and engineer guide, network architecture (zones and conduits) |
 | `tests/` | Security tests that prove the access controls work |
 | `docker-compose.yml` | Starts 14 simulated assets as containers |
 | `Dockerfile` | Builds the container image |
-| `requirements.txt` | Python packages the lab needs |
+| `requirements.txt` | Python packages the project needs |
 
-## What the lab simulates
+## What the project simulates
 
 A small gathering and processing facility:
 
@@ -22,7 +22,7 @@ A small gathering and processing facility:
 - **1 safety system** (SIS-01) monitors trip status and gas alarms
 - **1 HMI console** where operators and engineers review telemetry and request setpoint changes
 
-The lab uses four zones, like a real plant network:
+The project uses four zones:
 
 - **Z2 SCADA** (10.30.x): HMI console, SCADA polling
 - **Z3 Process control** (10.40.x): PLCs
@@ -31,7 +31,7 @@ The lab uses four zones, like a real plant network:
 
 No zone talks to another unless a conduit allows it. Everything else is denied.
 
-## Lab topology
+## Topology
 
 The diagram shows the zones, what runs in each, the transport between them, the gateway firewall, and where an attacker sits.
 
@@ -112,8 +112,8 @@ flowchart TB
 | Attacker / client | 10.30.0.50 | Z2 | Test client that plays the attacker |
 | HMI console | 10.30.0.20 | Z2 | HTTPS operator and engineer console (port 8443) |
 | PLC-01..04 | 10.40.0.11-14 | Z3 | Process control PLCs (mTLS Modbus port 1502) |
-| SIS-01 | 10.50.0.31 | Z4 | Safety system — read-only telemetry |
-| RTU-01..06 | 10.60.0.21-26 | Z5 | Wellhead RTUs — read-only telemetry |
+| SIS-01 | 10.50.0.31 | Z4 | Safety system: read-only telemetry |
+| RTU-01..06 | 10.60.0.21-26 | Z5 | Wellhead RTUs: read-only telemetry |
 
 ### Network segmentation
 
@@ -134,11 +134,11 @@ All other inter-zone traffic is dropped at the gateway. Within a zone, container
 | Browser to HMI | HTTPS | 8443 | Sign-in, CSRF tokens, secure cookies, change requests |
 | Zone to zone | TCP via gateway | 8443, 1502 | Default-deny firewall, only named conduits |
 | HMI to PLCs | mTLS | 1502 | Workload identity + Modbus point policy |
-| Attacker to PLCs/RTUs/SIS | mTLS | 1502 | Same workload identity + point policy — no bypass |
+| Attacker to PLCs/RTUs/SIS | mTLS | 1502 | Same workload identity + point policy. No bypass |
 
 ### Attack scenarios tested (PoC)
 
-The `poc.py` script plays the attacker against a running lab and verifies that all 11 attack scenarios are blocked:
+The `poc.py` script plays the attacker against a running project and verifies that all 11 attack scenarios are blocked:
 
 | # | Attack scenario | Control tested | Result |
 |---|-----------------|----------------|--------|
@@ -154,7 +154,7 @@ The `poc.py` script plays the attacker against a running lab and verifies that a
 | 10 | Write out-of-bounds value (999, limit 200–280) | Engineering bounds check | Blocked |
 | 11 | Write to wrong address (register 1 instead of 4) | Single writable address per asset | Blocked |
 
-Run the PoC against a live lab:
+Run the PoC against a live project:
 
 ```bash
 docker compose up --build -d
@@ -165,7 +165,7 @@ Expected output: all 11 attacks blocked.
 
 ## Security features
 
-**Mutual TLS** on every Modbus connection. No plaintext, no fallback.
+**Mutual TLS** on every Modbus connection. No plaintext. No fallback.
 
 **Workload identity**. Each client (HMI, SCADA, engineer CLI) proves who it is with a certificate.
 
@@ -183,7 +183,7 @@ Every HMI account can be enrolled with TOTP multi-factor authentication. After e
 
 - Enrollment: an administrator generates a TOTP secret with `ot_setup.py set-totp <username>` and shares it with the user.
 - Login: password first, then the TOTP code. Without the code, access is denied even with a correct password.
-- The secret is stored as a hash in the lab ledger; it is never sent over the network except during enrollment.
+- The secret is stored as a hash in the project ledger; it is never sent over the network except during enrollment.
 
 ### Certificate lifecycle
 
@@ -214,7 +214,7 @@ cp .env.example .env
 # Edit .env with your preferred passwords
 ```
 
-**Optional MFA enrollment:** After the lab is running, enroll TOTP for any account:
+**Optional MFA enrollment:** After the project is running, enroll TOTP for any account:
 
 ```bash
 ./gensecret operator
@@ -228,7 +228,7 @@ This prints a base32 secret. Add it to your authenticator app (Google Authentica
 ./getcode EPL4XV5UT42NWKHSTOXQM6UMPY======
 ```
 
-Output: `Your code: 246304` — enter this on the HMI login page after your password.
+Output: `Your code: 246304`. Enter this on the HMI login page after your password.
 
 The code changes every 30 seconds. Without it, access is denied even with a correct password.
 
@@ -240,11 +240,11 @@ Add these to your `~/.bashrc` or `~/.zshrc` for shorter commands:
 alias gensecret='docker compose exec -T hmi python src/ot_setup.py set-totp'
 ```
 
-Or just use the `gensecret` and `getcode` scripts in this folder — they do the same thing without editing your shell config.
+Or just use the `gensecret` and `getcode` scripts in this folder. They do the same thing without editing your shell config.
 
 When TOTP is enrolled, the HMI login page asks for a 6-digit code after you enter your password. Without the code, access is denied even with a correct password.
 
-### 2. Start the lab
+### 2. Start the project
 
 ```bash
 docker compose up --build -d
@@ -260,7 +260,7 @@ Open your browser to:
 https://127.0.0.1:8443/login
 ```
 
-You will get a certificate warning because the lab uses its own private CA. That is expected. Do not add this CA to your system trust store.
+You will get a certificate warning because the project uses its own private CA. That is expected. Do not add this CA to your system trust store.
 
 If TOTP MFA is enrolled for your account, after entering your password you will be prompted for a 6-digit time-based one-time code from your authenticator app. Without the code, access is denied even with a correct password.
 
@@ -294,9 +294,9 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
 
 1. Sign in as `soc`.
 2. Open the **SOC Console** from the top navigation bar.
-3. Review all users — see who has MFA enrolled and who doesn't.
-4. Review detection alerts — denied Modbus requests, failed logins, and SOC code generation events.
-5. Generate temporary MFA codes — when an operator or engineer needs access but can't use their authenticator app, the SOC generates a time-limited code:
+3. Review all users. See who has MFA enrolled and who doesn't.
+4. Review detection alerts: denied Modbus requests, failed logins, and SOC code generation events.
+5. Generate temporary MFA codes: when an operator or engineer needs access but can't use their authenticator app, the SOC generates a time-limited code:
    - **Operator**: 6-digit code
    - **Engineer**: 8-digit code
    - Codes expire in 5 minutes and can only be used once
@@ -316,9 +316,9 @@ docker compose exec -T hmi python src/ot_setup.py gen-code --target operator --s
 ```
 
 Options:
-- `--target` — target username (required)
-- `--soc` — SOC account username (default: `soc`)
-- `--soc-password` — SOC account password (required, authorizes the request)
+- `--target`: target username (required)
+- `--soc`: SOC account username (default: `soc`)
+- `--soc-password`: SOC account password (required, authorizes the request)
 
 This is useful on a single machine where keeping separate browser sessions for SOC and the user is impractical.
 
@@ -332,11 +332,12 @@ When production requirements change and existing PLC capacity is insufficient, a
 | 2 | Engineer | Evaluates the requirement | `evaluating` |
 | 3 | Engineer | Revokes if existing PLC has insufficient capacity or unsuitable architecture | `revoked` |
 | 4 | Engineer | Approves and proposes the new PLC | `approved` |
-| 5 | Engineer | Installs, configures, tests, and integrates — enters everything into the platform | `provisioned` |
+| 5 | Engineer | Installs, configures, tests, and integrates: enters everything into the platform | `provisioned` |
 | 6 | Operations + automated | Validates the PLC before it takes control (operator validates + automated check) | `validated` |
 | 7 | Engineer | Activates the PLC so it takes control | `active` |
 
 **Segregation of duties enforced:**
+
 - An operator requests. A different engineer evaluates and approves.
 - An engineer cannot approve their own request.
 - The engineer provisions, but operations validates.
@@ -344,6 +345,7 @@ When production requirements change and existing PLC capacity is insufficient, a
 - All steps require TOTP MFA at login.
 
 **To use it:**
+
 1. Sign in as `operator`.
 2. Click **PLC Provisioning** in the top navigation bar.
 3. Submit a new PLC request (asset name, IP, zone, label, reason).
@@ -358,7 +360,7 @@ All provisioning requests and state transitions are recorded in the audit ledger
 
 1. Sign in as `engineer`.
 2. Click **User Management** in the top navigation bar.
-3. View all accounts — see username, role, MFA enrollment status, and enabled/disabled status.
+3. View all accounts. See username, role, MFA enrollment status, and enabled/disabled status.
 4. Create new operator or viewer accounts:
    - Enter a username (3..32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter).
    - Enter a password (14 to 128 characters).
@@ -414,7 +416,7 @@ docker compose exec -T client python src/ot_client.py --as hmi --asset SIS-01 --
 
 ### 6. Run the security tests
 
-There are two test suites. The pentest tests are the most important — they play the attacker and try to break every control:
+There are two test suites. The pentest tests are the most important: they play the attacker and try to break every control:
 
 ```bash
 python3 run_tests.py
@@ -431,7 +433,7 @@ python3 -m unittest discover -s tests -v
 | Defensive regressions | `tests/test_ot_security.py` | The controls work when used correctly |
 | Offensive pentests | `tests/test_ot_pentest.py` | An attacker cannot bypass mTLS, read outside the point map, write as an unauthorized workload, replay a consumed dispatch, or steal a dispatch across connections |
 
-Run tests on your host, not inside the running containers — the containers already own those IPs and ports, so the test servers cannot bind to them.
+Run tests on your host, not inside the running containers. The containers already own those IPs and ports, so the test servers cannot bind to them.
 
 ### 7. Stop and clean up
 
@@ -443,9 +445,9 @@ This removes all containers and the runtime volume (PKI keys, ledger, accounts).
 
 ## Important warnings
 
-- This is a lab, not a plant. Do not connect it to any real industrial network.
+- This is a project, not a plant. Do not connect it to any real industrial network.
 - All services run on your computer in containers. The security boundaries are software-enforced here. A real plant needs firewalls, hardware-isolated keys, and independent audit storage.
-- The passwords above are for the lab only. Change them before any classroom or demonstration use.
+- The passwords above are for the project only. Change them before any classroom or demonstration use.
 
 ## Directory layout
 
