@@ -22,7 +22,6 @@ from ot_state import Conflict, State, verify_totp, generate_totp_secret
 from ot_zone import ASSETS, PORT, UNIT_ID, WRITABLE, modbus_client
 
 WEB_PORT = 8443
-PLCS = {name: cfg for name, cfg in ASSETS.items() if cfg["zone"] == "Z3"}
 
 
 class DeviceUnavailable(Exception):
@@ -226,21 +225,26 @@ def create_app(root, modbus_port=PORT):
     @require_role()
     def admin():
         asset = request.args.get("asset", "PLC-01")
-        if asset not in PLCS:
+        assets = {name: cfg for name, cfg in ASSETS.items() if cfg["zone"] == "Z3"}
+        if asset not in assets:
             abort(404)
         role = g.user["role"]
         return render_template(
-            "admin.html", asset=asset, assets=PLCS, writable=WRITABLE.get(asset),
+            "admin.html", asset=asset, assets=assets, writable=WRITABLE.get(asset),
             changes=state.changes(None if role == "engineer" else g.user["username"]) if role != "viewer" else [],
             events=state.events() if role == "engineer" else [], modbus_port=modbus_port,
         )
+
+    def _plcs():
+        return {name: cfg for name, cfg in ASSETS.items() if cfg["zone"] == "Z3"}
 
     async def read_points(asset):
         client = modbus_client(asset, "hmi", read_tls, modbus_port)
         try:
             if not await client.connect():
                 raise DeviceUnavailable()
-            count = len(PLCS[asset]["points"])
+            plcs = _plcs()
+            count = len(plcs[asset]["points"])
             reply = await client.read_holding_registers(1, count=count, device_id=UNIT_ID)
             if reply.isError() or len(reply.registers) != count:
                 raise DeviceUnavailable()
@@ -251,7 +255,7 @@ def create_app(root, modbus_port=PORT):
     @app.get("/api/telemetry/<asset>")
     @require_role()
     def telemetry(asset):
-        if asset not in PLCS:
+        if asset not in _plcs():
             abort(404)
         try:
             values = asyncio.run(read_points(asset))
@@ -261,7 +265,7 @@ def create_app(root, modbus_port=PORT):
 
     def back_to_console():
         asset = request.form.get("asset")
-        return redirect(url_for("admin", asset=asset if asset in PLCS else None), code=303)
+        return redirect(url_for("admin", asset=asset if asset in _plcs() else None), code=303)
 
     @app.post("/changes")
     @require_role("operator")
@@ -279,7 +283,7 @@ def create_app(root, modbus_port=PORT):
                 raise Conflict("Enter a ticket or reason of 8 to 120 printable characters.")
             change_id = state.request_change(who, asset, address, int(value), reason)
         except Conflict as exc:
-            state.audit("web", "request", "denied", who, asset if asset in PLCS else "", str(exc))
+            state.audit("web", "request", "denied", who, asset if asset in _plcs() else "", str(exc))
             flash(str(exc), "error")
         else:
             flash(f"Change #{change_id} queued for engineering review. No command sent.", "success")
@@ -395,8 +399,23 @@ def create_app(root, modbus_port=PORT):
             zone = request.form.get("zone", "").strip()
             label = request.form.get("label", "").strip()
             reason = request.form.get("reason", "").strip()
+            writable_address = request.form.get("writable_address", "").strip()
+            writable_min = request.form.get("writable_min", "").strip()
+            writable_max = request.form.get("writable_max", "").strip()
+            is_writable = request.form.get("is_writable", "1") == "1"
             try:
-                request_id = state.request_plc(who, asset_name, ip, zone, label, reason)
+                wa = int(writable_address) if writable_address else None
+                wmin = int(writable_min) if writable_min else None
+                wmax = int(writable_max) if writable_max else None
+            except ValueError:
+                flash("Register address, min and max must be whole numbers.", "error")
+                return redirect(url_for("plc_requests"))
+            try:
+                request_id = state.request_plc(
+                    who, asset_name, ip, zone, label, reason,
+                    writable_address=wa, writable_min=wmin, writable_max=wmax,
+                    is_writable=1 if is_writable else 0,
+                )
                 flash(f"PLC provisioning request #{request_id} submitted for engineering evaluation.", "success")
             except Conflict as exc:
                 state.audit("web", "plc_request", "denied", who, asset_name, str(exc))
@@ -412,8 +431,10 @@ def create_app(root, modbus_port=PORT):
         who = g.user["username"]
         action = request.form.get("action", "").strip()
         notes = request.form.get("notes", "").strip()
+        is_writable = request.form.get("is_writable", "1") == "1"
         try:
-            new_state = state.evaluate_plc(request_id, who, action, notes)
+            new_state = state.evaluate_plc(request_id, who, action, notes,
+                                           is_writable=1 if is_writable else 0)
             flash(f"PLC request #{request_id} {new_state}.", "success")
         except Conflict as exc:
             state.audit("web", "plc_evaluate", "denied", who, str(request_id), str(exc))
@@ -451,8 +472,27 @@ def create_app(root, modbus_port=PORT):
     def plc_activate(request_id):
         who = g.user["username"]
         try:
-            state.activate_plc(request_id, who)
-            flash(f"PLC request #{request_id} activated and taking control.", "success")
+            row = state.activate_plc(request_id, who)
+            # Register the new PLC in the running system so it appears
+            # in the process-control console and can be polled.
+            if row and row["state"] == "active":
+                readers = ("scada", "hmi", "eng")
+                points = []
+                if row["is_writable"]:
+                    points.append((f"{row['label']} setpoint", "units"))
+                    WRITABLE[row["asset_name"]] = (
+                        row["writable_address"] or 1,
+                        row["writable_min"] or 0,
+                        row["writable_max"] or 100,
+                    )
+                points.append((f"{row['label']} status", "units"))
+                ASSETS[row["asset_name"]] = dict(
+                    ip=row["ip"], zone=row["zone"], label=row["label"],
+                    readers=readers, points=points,
+                )
+                flash(f"PLC request #{request_id} activated and taking control.", "success")
+            else:
+                flash(f"PLC request #{request_id} activated and taking control.", "success")
         except Conflict as exc:
             state.audit("web", "plc_activate", "denied", who, str(request_id), str(exc))
             flash(str(exc), "error")
