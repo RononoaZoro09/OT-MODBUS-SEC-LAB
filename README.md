@@ -268,9 +268,9 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
 
 | Role | Username | What you can do | What you cannot do |
 |------|----------|-----------------|--------------------|
-| Operator | `operator` | View PLC telemetry; request setpoint changes; execute approved changes you requested; view your own change queue | Approve your own requests; approve another operator's requests; execute changes you didn't request; view other operators' requests; view audit events; read SIS-01 |
-| Engineer | `engineer` | View all change requests; approve or revoke pending/approved dispatches; view the full audit events ledger | Execute changes; request changes; approve a change you requested yourself |
-| SOC | `soc` | View all users and their MFA status; generate temporary MFA codes for operator (6-digit) and engineer (8-digit) accounts; view detection alerts and full audit ledger | Execute changes; request changes; approve or revoke dispatches |
+| Operator | `operator` | View PLC telemetry; request setpoint changes; execute approved changes you requested; view your own change queue; request new PLC provisioning; validate provisioned PLCs before activation | Approve your own requests; approve another operator's requests; execute changes you didn't request; view other operators' requests; view audit events; read SIS-01; provision or activate PLCs |
+| Engineer | `engineer` | View all change requests; approve or revoke pending/approved dispatches; view the full audit events ledger; evaluate, provision, and activate new PLCs; create operator/viewer accounts | Execute changes; request changes; approve a change you requested yourself |
+| SOC | `soc` | View all users and their MFA status; generate temporary MFA codes for operator (6-digit) and engineer (8-digit) accounts; view detection alerts and full audit ledger; generate temp codes from terminal via `gen-code` | Execute changes; request changes; approve or revoke dispatches; provision or activate PLCs |
 
 ### Operator workflow
 
@@ -306,6 +306,53 @@ Sign in with the operator and engineer accounts. Their passwords come from the `
    - Request must be during business hours (06:00-22:00 UTC)
    - Target user must exist, be enabled, and have TOTP enrolled
    - Rate limit: max 5 code generations per SOC per hour
+
+### Terminal code generation (SOC only)
+
+The SOC can also generate temporary MFA codes from the terminal instead of the web console:
+
+```bash
+docker compose exec -T hmi python src/ot_setup.py gen-code --target operator --soc-password SocPass1234567890
+```
+
+Options:
+- `--target` — target username (required)
+- `--soc` — SOC account username (default: `soc`)
+- `--soc-password` — SOC account password (required, authorizes the request)
+
+This is useful on a single machine where keeping separate browser sessions for SOC and the user is impractical.
+
+### PLC Provisioning (Infrastructure Scaling)
+
+When production requirements change and existing PLC capacity is insufficient, a new PLC (pump) can be provisioned through a segregated workflow:
+
+| Step | Actor | Action | State |
+|------|-------|--------|-------|
+| 1 | Operator | Requests a new PLC (asset name, IP, zone, label, reason) | `pending` |
+| 2 | Engineer | Evaluates the requirement | `evaluating` |
+| 3 | Engineer | Revokes if existing PLC has insufficient capacity or unsuitable architecture | `revoked` |
+| 4 | Engineer | Approves and proposes the new PLC | `approved` |
+| 5 | Engineer | Installs, configures, tests, and integrates — enters everything into the platform | `provisioned` |
+| 6 | Operations + automated | Validates the PLC before it takes control (operator validates + automated check) | `validated` |
+| 7 | Engineer | Activates the PLC so it takes control | `active` |
+
+**Segregation of duties enforced:**
+- An operator requests. A different engineer evaluates and approves.
+- An engineer cannot approve their own request.
+- The engineer provisions, but operations validates.
+- An engineer activates only after both automated validation and operations sign-off.
+- All steps require TOTP MFA at login.
+
+**To use it:**
+1. Sign in as `operator`.
+2. Click **PLC Provisioning** in the top navigation bar.
+3. Submit a new PLC request (asset name, IP, zone, label, reason).
+4. Sign in as `engineer` (separate browser/incognito window). Open **PLC Provisioning**, evaluate, then approve or revoke.
+5. If approved, the engineer provisions the PLC (enter install/config/test notes).
+6. Sign back in as `operator` and validate the provisioned PLC (automated check).
+7. Sign back in as `engineer` and activate the PLC so it takes control.
+
+All provisioning requests and state transitions are recorded in the audit ledger.
 
 ### Engineer user management
 
@@ -411,7 +458,10 @@ This removes all containers and the runtime volume (PKI keys, ledger, accounts).
 ├── docs/            HMI-OPERATIONS.md, MANUAL.md, OT-NETWORK.md
 ├── src/             hmi.py, ot_client.py, ot_pki.py, ot_server.py,
 │   │                 ot_setup.py, ot_state.py, ot_zone.py, sim.py,
-│   │                 audit_logger.py, templates/, static/
+│   │                 audit_logger.py, templates/,
+│   │                 templates/ admin.html, base.html, login.html,
+│   │                 plc_requests.html, soc.html, users.html,
+│   │                 static/ hmi.css, hmi.js, logo.png
 ├── tests/           test_ot_security.py, test_ot_pentest.py
 ├── poc.py           Attack proof-of-concept script
 ├── run_tests.py     Human-readable test runner
