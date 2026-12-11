@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  /* Industrial control-room palette: deep slate + copper accent */
+  /* Industrial control-room palette: deep slate + teal accent */
   --canvas: #f4f1ec;
   --panel: #ffffff;
   --surface: #e9e4da;
@@ -9,11 +9,11 @@
   --ink: #1a1814;
   --muted: #6e6658;
   --dark: #1a1814;
-  --accent: #b45309;
-  --accent-dark: #92400e;
-  --selected: #fef3c7;
-  --focus: #d97706;
-  --attention: #b45309;
+  --accent: #0f766e;
+  --accent-dark: #115e59;
+  --selected: #ccfbf1;
+  --focus: #14b8a6;
+  --attention: #0f766e;
   --attention-bg: #fef3c7;
   --alarm: #dc2626;
   --alarm-bg: #fee2e2;
@@ -24,8 +24,8 @@
   --shadow: none;
   --shadow-md: none;
   --transition: 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
-  --neon-glow: 0 0 14px rgba(180, 83, 9, 0.45), 0 0 28px rgba(180, 83, 9, 0.18);
-  --neon-glow-dark: 0 0 14px rgba(245, 158, 11, 0.5), 0 0 28px rgba(245, 158, 11, 0.2);
+  --neon-glow: 0 0 14px rgba(15, 118, 110, 0.45), 0 0 28px rgba(15, 118, 110, 0.18);
+  --neon-glow-dark: 0 0 14px rgba(45, 212, 191, 0.5), 0 0 28px rgba(45, 212, 191, 0.2);
   --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, monospace;
   --serif: ui-serif, 'Times New Roman', serif;
 }
@@ -40,18 +40,18 @@
   --ink: #e8e4ea;
   --muted: #9aa3b2;
   --dark: #0b0e14;
-  --accent: #f59e0b;
-  --accent-dark: #d97706;
-  --selected: #92400e;
-  --focus: #fbbf24;
-  --attention: #f59e0b;
-  --attention-bg: #78350f;
+  --accent: #2dd4bf;
+  --accent-dark: #14b8a6;
+  --selected: #115e59;
+  --focus: #2dd4bf;
+  --attention: #2dd4bf;
+  --attention-bg: #064e3b;
   --alarm: #f87171;
   --alarm-bg: #7f1d1d;
   --shadow: none;
   --shadow-md: none;
-  --neon-glow: 0 0 14px rgba(245, 158, 11, 0.5), 0 0 28px rgba(245, 158, 11, 0.2);
-  --neon-glow-dark: 0 0 14px rgba(245, 158, 11, 0.5), 0 0 28px rgba(245, 158, 11, 0.2);
+  --neon-glow: 0 0 14px rgba(45, 212, 191, 0.5), 0 0 28px rgba(45, 212, 191, 0.2);
+  --neon-glow-dark: 0 0 14px rgba(45, 212, 191, 0.5), 0 0 28px rgba(45, 212, 191, 0.2);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -407,7 +407,7 @@ time { overflow-wrap: anywhere; }
 .telemetry[data-state='live'] .connection, .state--approved, .message--success {
   background: var(--selected);
   color: var(--accent-dark);
-  border-color: rgba(180, 83, 9, 0.3);
+  border-color: rgba(15, 118, 110, 0.3);
 }
 
 .telemetry[data-state='offline'] .connection, .message--error {
@@ -420,7 +420,7 @@ time { overflow-wrap: anywhere; }
 .state--pending, .state--dispatching, .state--unconfirmed, .message--warning {
   background: var(--attention-bg);
   color: var(--attention);
-  border-color: rgba(180, 83, 9, 0.25);
+  border-color: rgba(15, 118, 110, 0.25);
 }
 
 /* ---------- Telemetry ---------- */
@@ -572,7 +572,7 @@ table { width: 100%; border-collapse: collapse; }
 
 .field input:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.12);
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.15);
   outline: none;
 }
 
@@ -618,7 +618,8 @@ table { width: 100%; border-collapse: collapse; }
 .audit-layer { display: block; }
 
 .audit-row--denied {
-  background: var(--alarm-bg);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--alarm), 0 0 14px rgba(220, 38, 38, 0.3);
 }
 .audit-row--denied td {
   color: var(--ink);
@@ -670,9 +671,9 @@ table { width: 100%; border-collapse: collapse; }
   border: 1px solid var(--line);
 }
 
-.message--success { background: var(--selected); border-color: rgba(180, 83, 9, 0.25); color: var(--accent-dark); }
+.message--success { background: var(--selected); border-color: rgba(15, 118, 110, 0.25); color: var(--accent-dark); }
 .message--error { background: var(--alarm-bg); border-color: rgba(220, 38, 38, 0.2); color: var(--alarm); }
-.message--warning { background: var(--attention-bg); border-color: rgba(180, 83, 9, 0.2); color: var(--attention); }
+.message--warning { background: var(--attention-bg); border-color: rgba(15, 118, 110, 0.2); color: var(--attention); }
 
 .message strong { margin-right: 0.35rem; }
 
@@ -748,7 +749,7 @@ table { width: 100%; border-collapse: collapse; }
 
 .soc-card .field input:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.12);
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.15);
   outline: none;
 }
 
@@ -770,7 +771,7 @@ table { width: 100%; border-collapse: collapse; }
 [data-theme='dark'] .field input:focus,
 [data-theme='dark'] .soc-card .field input:focus,
 [data-theme='dark'] .sign-in-form input:focus {
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.15);
 }
 
 /* ---------- Responsive ---------- */
