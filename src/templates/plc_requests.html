@@ -65,6 +65,14 @@
               <input id="writable_count" name="writable_count" type="number" min="0" required placeholder="1">
               <small>How many of those registers operators can write to.</small>
             </div>
+            <div class="field">
+              <label for="register_definitions">Register definitions</label>
+              <textarea id="register_definitions" name="register_definitions" rows="4" placeholder="Pressure,psi
+Flow,GPM
+Level,%
+Temperature,C"></textarea>
+              <small>One register per line: name,measurement system (e.g. "Pressure,psi"). Leave blank to skip.</small>
+            </div>
             <button class="button button--primary" type="submit">Request Provisioning</button>
           </form>
         </div>
@@ -127,6 +135,11 @@
                     <div class="field" style="display:inline-block;margin-right:0.35rem;">
                       <label for="writable_count-{{ r.id }}">Writable regs:</label>
                       <input id="writable_count-{{ r.id }}" name="writable_count" type="number" min="0" value="{{ r.writable_count or 0 }}" style="width:4rem;">
+                    </div>
+                    <div class="field" style="margin-top:0.5rem;">
+                      <label for="register_definitions-{{ r.id }}">Register definitions:</label>
+                      <textarea id="register_definitions-{{ r.id }}" name="register_definitions" rows="2" style="width:200px;">{{ r.register_definitions or '' }}</textarea>
+                      <small>name,unit per line</small>
                     </div>
                     <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Provision</button>
                   </form>

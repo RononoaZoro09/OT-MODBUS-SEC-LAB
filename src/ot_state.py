@@ -104,6 +104,7 @@ CREATE TABLE plc_requests (
     register_count INTEGER,
     writable_count INTEGER,
     writable_approved INTEGER NOT NULL DEFAULT 0,
+    register_definitions TEXT,
     created_at REAL NOT NULL,
     evaluated_at REAL,
     provisioned_at REAL,
@@ -267,7 +268,7 @@ class State:
                 "notes", "created_at", "evaluated_at", "provisioned_at",
                 "validated_at", "writable_address", "writable_min",
                 "writable_max", "is_writable", "register_count",
-                "writable_count", "writable_approved",
+                "writable_count", "writable_approved", "register_definitions",
             }
             if "plc_requests" in tables:
                 cols = {row[1] for row in db.execute("PRAGMA table_info(plc_requests)")}
@@ -297,6 +298,7 @@ class State:
                             register_count INTEGER,
                             writable_count INTEGER,
                             writable_approved INTEGER NOT NULL DEFAULT 0,
+                            register_definitions TEXT,
                             created_at REAL NOT NULL,
                             evaluated_at REAL,
                             provisioned_at REAL,
@@ -329,6 +331,7 @@ class State:
                         register_count INTEGER,
                         writable_count INTEGER,
                         writable_approved INTEGER NOT NULL DEFAULT 0,
+                        register_definitions TEXT,
                         created_at REAL NOT NULL,
                         evaluated_at REAL,
                         provisioned_at REAL,
@@ -789,11 +792,13 @@ class State:
     # --- PLC provisioning workflow -----------------------------------------
 
     def request_plc(self, actor, asset_name, ip, zone, label, reason,
-                    register_count=None, writable_count=None):
+                    register_count=None, writable_count=None,
+                    register_definitions=None):
         """Operator requests a new PLC (pump) be provisioned.
 
         Creates a pending provisioning request. The operator specifies how many
-        registers the PLC should have and how many of those should be writable.
+        registers the PLC should have, how many of those should be writable,
+        and the name/measurement system for each register.
         The engineer then evaluates whether the existing infrastructure can absorb
         it and whether the writable request should be approved.
         """
@@ -809,16 +814,20 @@ class State:
                 raise Conflict("Writable count must be a non-negative integer.")
             if register_count is not None and writable_count > register_count:
                 raise Conflict("Writable count cannot exceed register count.")
+        if register_definitions is not None:
+            if not isinstance(register_definitions, str):
+                raise Conflict("Register definitions must be text.")
         with self._connection(write=True) as db:
             _require_role(db, actor, "operator")
             now = time.time()
             request_id = db.execute(
                 """INSERT INTO plc_requests
                 (asset_name, ip, zone, label, reason, requested_by, state,
-                automated_validated, register_count, writable_count, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)""",
+                automated_validated, register_count, writable_count,
+                register_definitions, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?)""",
                 (asset_name, ip, zone, label, reason, actor,
-                 register_count, writable_count, now),
+                 register_count, writable_count, register_definitions, now),
             ).lastrowid
             _audit(db, "web", "plc_request", "success", actor, asset_name,
                    f"id={request_id} ip={ip} zone={zone} "
@@ -868,13 +877,15 @@ class State:
             return new_state
 
     def provision_plc(self, request_id, actor, notes=None,
-                      writable_address=None, writable_count=None):
+                      writable_address=None, writable_count=None,
+                      register_definitions=None):
         """Engineer installs, configures, tests and integrates the new PLC.
 
         Moves an approved request to provisioned. The engineer enters
         everything related to the new PLC into the platform here, including
         the register configuration: how many registers total and how many
-        are writable (if writable was approved at evaluation).
+        are writable (if writable was approved at evaluation), plus the
+        name/measurement system for each register.
         """
         if writable_address is not None:
             if not isinstance(writable_address, int) or writable_address < 1:
@@ -882,6 +893,9 @@ class State:
         if writable_count is not None:
             if not isinstance(writable_count, int) or writable_count < 0:
                 raise Conflict("Writable count must be a non-negative integer.")
+        if register_definitions is not None:
+            if not isinstance(register_definitions, str):
+                raise Conflict("Register definitions must be text.")
         with self._connection(write=True) as db:
             _require_role(db, actor, "engineer")
             now = time.time()
@@ -896,9 +910,10 @@ class State:
             db.execute(
                 """UPDATE plc_requests SET state = 'provisioned',
                 provisioned_by = ?, provisioned_at = ?, notes = ?,
-                writable_address = ?, writable_count = ? WHERE id = ?""",
+                writable_address = ?, writable_count = ?,
+                register_definitions = ? WHERE id = ?""",
                 (actor, now, notes, writable_address or 1,
-                 effective_writable, request_id),
+                 effective_writable, register_definitions, request_id),
             )
             _audit(db, "web", "plc_provision", "success", actor, "plc",
                    f"id={request_id} addr={writable_address or 1} "
@@ -948,7 +963,7 @@ class State:
                 """SELECT id, asset_name, ip, zone, label, reason, requested_by,
                 evaluated_by, provisioned_by, validated_by, automated_validated,
                 state, notes, writable_address, writable_count,
-                is_writable, created_at, evaluated_at, provisioned_at, validated_at
+                register_definitions, created_at, evaluated_at, provisioned_at, validated_at
                 FROM plc_requests WHERE id = ? AND state = 'validated'""",
                 (request_id,),
             ).fetchone()
@@ -1012,7 +1027,8 @@ class State:
                 """SELECT id, asset_name, ip, zone, label, reason, requested_by,
                 evaluated_by, provisioned_by, validated_by, automated_validated,
                 state, notes, writable_address, writable_count,
-                is_writable, created_at, evaluated_at, provisioned_at, validated_at
+                is_writable, register_definitions,
+                created_at, evaluated_at, provisioned_at, validated_at
                 FROM plc_requests ORDER BY id DESC LIMIT ?""",
                 (max(0, limit),),
             ).fetchall()
@@ -1029,7 +1045,7 @@ class State:
         with self._connection() as db:
             rows = db.execute(
                 """SELECT id, asset_name, ip, zone, label, reason, requested_by,
-                writable_address, writable_count,
+                writable_address, writable_count, register_definitions,
                 state, created_at, validated_at
                 FROM plc_requests WHERE state = 'active'
                 ORDER BY created_at DESC""",
@@ -1041,7 +1057,7 @@ class State:
         with self._connection() as db:
             rows = db.execute(
                 """SELECT id, asset_name, ip, zone, label, reason, requested_by,
-                writable_address, writable_count,
+                writable_address, writable_count, register_definitions,
                 state, created_at, validated_at
                 FROM plc_requests WHERE state = 'shutdown'
                 ORDER BY created_at DESC""",
@@ -1054,7 +1070,8 @@ class State:
                 """SELECT id, asset_name, ip, zone, label, reason, requested_by,
                 evaluated_by, provisioned_by, validated_by, automated_validated,
                 state, notes, writable_address, writable_count,
-                is_writable, created_at, evaluated_at, provisioned_at, validated_at
+                register_definitions, is_writable, writable_approved,
+                created_at, evaluated_at, provisioned_at, validated_at
                 FROM plc_requests WHERE id = ?""",
                 (request_id,),
             ).fetchone()
