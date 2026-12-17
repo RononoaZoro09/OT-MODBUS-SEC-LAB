@@ -463,7 +463,8 @@ table { width: 100%; border-collapse: collapse; }
 
 .points tbody { font-size: 0.88rem; }
 .points tbody th { font-weight: 600; }
-.address, .point-unit, .point-access { color: var(--muted); font-size: 0.78rem; }
+.points tr.point--writable { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
+.address, .point-unit { color: var(--muted); font-size: 0.78rem; }
 .reading { color: var(--ink); font-size: clamp(1.2rem, 2vw, 1.5rem); font-weight: 750; }
 
 .telemetry-footer {
