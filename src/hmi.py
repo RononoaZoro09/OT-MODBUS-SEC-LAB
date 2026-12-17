@@ -221,17 +221,23 @@ def create_app(root, modbus_port=PORT):
             # The auto-generated code is shown only on the SOC dashboard
             # (Pending Login Codes panel) so the SOC can share it out-of-band.
             secret = state.get_totp_secret(username)
-            if secret and account["role"] in ("operator", "engineer"):
-                try:
-                    state.auto_generate_temp_code(username)
-                except Conflict:
-                    pass
+            if secret:
+                if account["role"] in ("operator", "engineer"):
+                    try:
+                        state.auto_generate_temp_code(username)
+                    except Conflict:
+                        pass
+                    flash(
+                        f"A temporary login code has been generated and the SOC has been notified. "
+                        f"Contact the SOC to receive your code. Code expires in 5 minutes.",
+                        "info",
+                    )
+                else:
+                    flash(
+                        "Enter the 6-digit code from your authenticator app or terminal getcode command.",
+                        "info",
+                    )
                 session["pending_totp_user"] = username
-                flash(
-                    f"A temporary login code has been generated and the SOC has been notified. "
-                    f"Contact the SOC to receive your code. Code expires in 5 minutes.",
-                    "info",
-                )
                 return render_template("login.html", totp_required=True, username=username), 200
 
             token = state.new_session(username, stored)
