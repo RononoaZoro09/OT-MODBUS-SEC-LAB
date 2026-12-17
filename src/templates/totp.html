@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+
+{% block title %}Authentication code{% endblock %}
+{% block main_class %}sign-in{% endblock %}
+
+{% block content %}
+  <section class="panel sign-in-panel" aria-labelledby="totp-title">
+    <p class="eyebrow">Loopback project / Multi-factor authentication</p>
+    <h1 id="totp-title">Authentication code</h1>
+    <p class="muted">Password verified for <strong class="mono">{{ username }}</strong>. Enter the code to finish signing in.</p>
+
+    <form class="sign-in-form" method="post" action="{{ url_for('login') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label class="field" for="totp_code">
+        <span>Authentication code</span>
+        <input id="totp_code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}|[0-9]{8}" maxlength="8" autocomplete="one-time-code" autofocus required>
+        <small>6-digit app code, or SOC temporary code.</small>
+      </label>
+      <button class="button button--primary" type="submit">Verify and sign in</button>
+    </form>
+
+    <p class="muted"><a href="{{ url_for('login', restart=1) }}">Start over</a></p>
+  </section>
+{% endblock %}

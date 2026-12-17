@@ -156,7 +156,15 @@ def create_app(root, modbus_port=PORT):
         if g.user:
             return redirect(url_for("admin"))
         if request.method != "POST":
-            return render_template("login.html", totp_required=False)
+            if request.args.get("restart"):
+                session.pop("pending_totp_user", None)
+                return render_template("login.html")
+            pending = session.get("pending_totp_user")
+            if pending:
+                if state.get_user(pending):
+                    return render_template("totp.html", username=pending)
+                session.pop("pending_totp_user", None)
+            return render_template("login.html")
 
         now = time.monotonic()
         with login_lock:
@@ -171,49 +179,46 @@ def create_app(root, modbus_port=PORT):
                 retry_after = 1
         if retry_after:
             flash("Sign-in is rate limited. Wait before trying again.", "warning")
-            return render_template("login.html", totp_required=False), 429, {"Retry-After": str(retry_after)}
+            pending = session.get("pending_totp_user")
+            if pending and state.get_user(pending):
+                return render_template("totp.html", username=pending), 429, {"Retry-After": str(retry_after)}
+            return render_template("login.html"), 429, {"Retry-After": str(retry_after)}
 
         try:
-            username = request.form.get("username", "").strip().lower()
-            password = request.form.get("password", "")
-            totp_code = request.form.get("totp_code", "").strip()
-
-            # If a previous step already verified the password (stored in session),
-            # we are at the challenge step. Accept either:
-            # - regular TOTP from the user's own authenticator app, OR
-            # - a SOC-generated temporary code (entered out of band)
             pending_user = session.get("pending_totp_user")
-            if pending_user and pending_user == username:
-                account = state.get_user(username)
+            if pending_user:
+                account = state.get_user(pending_user)
                 if not account:
                     session.pop("pending_totp_user", None)
                     state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
-                    flash("Invalid username or password.", "error")
-                    return render_template("login.html", totp_required=False), 401
-
+                    flash("Invalid sign-in session. Enter your credentials again.", "error")
+                    return render_template("login.html"), 401
+                totp_code = request.form.get("totp_code", "").strip()
                 # Try SOC-generated temp code first, then regular TOTP app code.
-                code_ok = state.verify_temp_code(username, totp_code)
+                code_ok = state.verify_temp_code(pending_user, totp_code)
                 if not code_ok:
-                    secret = state.get_totp_secret(username)
+                    secret = state.get_totp_secret(pending_user)
                     if not secret or not verify_totp(totp_code, secret):
-                        state.audit("web", "login", "denied", username, detail="Invalid authentication code; peer=%s" % request.remote_addr)
+                        state.audit("web", "login", "denied", pending_user, detail="Invalid authentication code; peer=%s" % request.remote_addr)
                         flash("Invalid authentication code.", "error")
-                        return render_template("login.html", totp_required=True, username=username), 401
+                        return render_template("totp.html", username=pending_user), 401
                 session.pop("pending_totp_user", None)
-                token = state.new_session(username, account["password_hash"])
-                state.audit("web", "login", "success", username)
+                token = state.new_session(pending_user, account["password_hash"])
+                state.audit("web", "login", "success", pending_user)
                 session.clear()
                 session.permanent = True
                 session["sid"] = token
                 return redirect(url_for("admin"), code=303)
 
+            username = request.form.get("username", "").strip().lower()
+            password = request.form.get("password", "")
             account = state.get_user(username) if USERNAME.fullmatch(username) else None
             stored = account["password_hash"] if account else dummy_hash
             matched = check_password_hash(stored, password) if 14 <= len(password) <= 128 else False
             if not account or not matched:
                 state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
                 flash("Invalid username or password.", "error")
-                return render_template("login.html", totp_required=False), 401
+                return render_template("login.html"), 401
 
             # Password correct. If TOTP is enrolled, auto-generate a temporary
             # login code for operators and engineers only. SOC logs in with its
@@ -238,7 +243,7 @@ def create_app(root, modbus_port=PORT):
                         "info",
                     )
                 session["pending_totp_user"] = username
-                return render_template("login.html", totp_required=True, username=username), 200
+                return render_template("totp.html", username=username), 200
 
             token = state.new_session(username, stored)
         finally:
@@ -246,7 +251,7 @@ def create_app(root, modbus_port=PORT):
         if not token:
             state.audit("web", "login", "denied", "anonymous", detail="Invalid sign-in; peer=%s" % request.remote_addr)
             flash("Invalid username or password.", "error")
-            return render_template("login.html", totp_required=False), 401
+            return render_template("login.html"), 401
 
         state.audit("web", "login", "success", username)
         session.clear()
