@@ -107,6 +107,16 @@
 
 
 (function () {
+  const addButton = document.querySelector('[data-add-register]');
+  const rows = document.querySelector('[data-register-rows]');
+  const template = document.getElementById('register-row-template');
+  if (!addButton || !rows || !template) return;
+  addButton.addEventListener('click', () => {
+    rows.appendChild(template.content.cloneNode(true));
+  });
+})();
+
+(function () {
   const toggle = document.getElementById('theme-toggle');
   if (!toggle) return;
 

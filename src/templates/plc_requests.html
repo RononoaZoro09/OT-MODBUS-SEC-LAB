@@ -56,22 +56,31 @@
               <small>Why a new PLC is needed.</small>
             </div>
             <div class="field">
-              <label for="register_count">Total registers</label>
-              <input id="register_count" name="register_count" type="number" min="1" required placeholder="4">
-              <small>How many holding registers this PLC has.</small>
-            </div>
-            <div class="field">
-              <label for="writable_count">Writable registers</label>
-              <input id="writable_count" name="writable_count" type="number" min="0" required placeholder="1">
-              <small>How many of those registers operators can write to.</small>
-            </div>
-            <div class="field">
-              <label for="register_definitions">Register definitions</label>
-              <textarea id="register_definitions" name="register_definitions" rows="4" placeholder="Pressure,psi
-Flow,GPM
-Level,%
-Temperature,C"></textarea>
-              <small>One register per line: name,measurement system (e.g. "Pressure,psi"). Leave blank to skip.</small>
+              <label>Registers</label>
+              <small>Add each holding register, its unit, and whether it should be writable.</small>
+              <div class="register-rows" data-register-rows>
+                {% for _ in range(2) %}
+                <div class="register-row">
+                  <input name="reg_name" type="text" maxlength="64" placeholder="Pressure" aria-label="Register name">
+                  <input name="reg_unit" type="text" maxlength="32" placeholder="psi" aria-label="Measurement unit">
+                  <select name="reg_access" aria-label="Register access">
+                    <option value="read">Read only</option>
+                    <option value="write">Writable</option>
+                  </select>
+                </div>
+                {% endfor %}
+              </div>
+              <template id="register-row-template">
+                <div class="register-row">
+                  <input name="reg_name" type="text" maxlength="64" placeholder="Register name" aria-label="Register name">
+                  <input name="reg_unit" type="text" maxlength="32" placeholder="Unit" aria-label="Measurement unit">
+                  <select name="reg_access" aria-label="Register access">
+                    <option value="read">Read only</option>
+                    <option value="write">Writable</option>
+                  </select>
+                </div>
+              </template>
+              <button class="button" type="button" data-add-register>Add register</button>
             </div>
             <button class="button button--primary" type="submit">Request Provisioning</button>
           </form>
@@ -89,7 +98,7 @@ Temperature,C"></textarea>
               <th scope="col">IP</th>
               <th scope="col">Zone</th>
               <th scope="col">Label</th>
-              <th scope="col">Regs / Writable</th>
+              <th scope="col">Registers</th>
               <th scope="col">Requested by</th>
               <th scope="col">State</th>
               <th scope="col">Actions</th>
@@ -103,45 +112,88 @@ Temperature,C"></textarea>
               <td class="mono">{{ r.ip }}</td>
               <td>{{ r.zone }}</td>
               <td>{{ r.label }}</td>
-              <td class="mono">{{ r.register_count or '-' }} / {{ r.writable_count or '-' }}</td>
+              <td>
+                {% if r.defs %}
+                <ul class="register-summary">
+                  {% for d in r.defs %}
+                  <li>
+                    {{ d.name }}{% if d.unit %} ({{ d.unit }}){% endif %}
+                    {% if d.writable %}<span class="badge state--approved">writable</span>{% endif %}
+                    {% if d.default is defined and d.default is not none %}<span class="mono">default {{ d.default }}</span>{% endif %}
+                  </li>
+                  {% endfor %}
+                </ul>
+                {% else %}<span class="muted">-</span>{% endif %}
+              </td>
               <td class="mono">{{ r.requested_by }}</td>
               <td><span class="badge state--{{ r.state }}">{{ r.state }}</span></td>
               <td>
                 {% if user.role == 'engineer' and r.state == 'pending' %}
-                  <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" style="display:inline;">
+                  <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" class="request-actions">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <input type="hidden" name="action" value="approve">
-                    <label class="field" style="margin:0;display:inline-block;margin-right:0.35rem;">
-                      <input name="writable_approved" type="checkbox" {% if r.writable_count and r.writable_count > 0 %}checked{% endif %}>
-                      Approve writable registers
+                    <label class="field">
+                      Writable registers
+                      <select name="writable_approved">
+                        {% if r.writable_count and r.writable_count > 0 %}
+                        <option value="1">Approve writable registers</option>
+                        <option value="0">Refuse writable registers</option>
+                        {% else %}
+                        <option value="0">No writable registers</option>
+                        {% endif %}
+                      </select>
                     </label>
-                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Approve</button>
+                    <label class="field">
+                      Notes
+                      <input name="notes" type="text" maxlength="200" placeholder="Evaluation notes">
+                    </label>
+                    <div class="request-action-buttons">
+                      <button class="button button--primary" type="submit" name="action" value="approve">Approve</button>
+                      <button class="button" type="submit" name="action" value="revoke">Revoke</button>
+                    </div>
                   </form>
-                  <form method="post" action="{{ url_for('plc_evaluate', request_id=r.id) }}" style="display:inline;margin-left:0.25rem;">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <input type="hidden" name="action" value="revoke">
-                    <button class="button" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Revoke</button>
-                  </form>
-                  {% if r.register_count or r.writable_count %}
-                  <p class="section-note" style="font-size:0.78rem;">Requested: {{ r.register_count }} regs, {{ r.writable_count or 0 }} writable</p>
-                  {% endif %}
                 {% elif user.role == 'engineer' and r.state == 'approved' %}
-                  <form method="post" action="{{ url_for('plc_provision', request_id=r.id) }}" style="display:inline;">
+                  <form method="post" action="{{ url_for('plc_provision', request_id=r.id) }}" class="provision-form">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <div class="field" style="display:inline-block;margin-right:0.35rem;">
-                      <label for="writable_address-{{ r.id }}">Start addr:</label>
-                      <input id="writable_address-{{ r.id }}" name="writable_address" type="number" min="1" value="1" style="width:4rem;">
-                    </div>
-                    <div class="field" style="display:inline-block;margin-right:0.35rem;">
-                      <label for="writable_count-{{ r.id }}">Writable regs:</label>
-                      <input id="writable_count-{{ r.id }}" name="writable_count" type="number" min="0" value="{{ r.writable_count or 0 }}" style="width:4rem;">
-                    </div>
-                    <div class="field" style="margin-top:0.5rem;">
-                      <label for="register_definitions-{{ r.id }}">Register definitions:</label>
-                      <textarea id="register_definitions-{{ r.id }}" name="register_definitions" rows="2" style="width:200px;">{{ r.register_definitions or '' }}</textarea>
-                      <small>name,unit per line</small>
-                    </div>
-                    <button class="button button--primary" type="submit" style="padding:0.25rem 0.5rem;font-size:0.8rem;margin-left:0.35rem;">Provision</button>
+                    {% if r.defs %}
+                    <table class="provision-registers">
+                      <thead>
+                        <tr>
+                          <th scope="col">Name</th>
+                          <th scope="col">Unit</th>
+                          <th scope="col">Default</th>
+                          <th scope="col">Access</th>
+                          <th scope="col">Min</th>
+                          <th scope="col">Max</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {% for d in r.defs %}
+                        <tr>
+                          <td><input name="prov_name" type="text" maxlength="64" value="{{ d.name }}" aria-label="Register name" required></td>
+                          <td><input name="prov_unit" type="text" maxlength="32" value="{{ d.unit or '' }}" aria-label="Unit"></td>
+                          <td><input name="prov_default" type="number" min="0" max="65535" value="{{ d.default if d.default is defined and d.default is not none else '' }}" aria-label="Default value" required></td>
+                          <td>
+                            <select name="prov_access" aria-label="Register access">
+                              {% if r.writable_approved %}
+                              <option value="read"{% if not d.writable %} selected{% endif %}>Read only</option>
+                              <option value="write"{% if d.writable %} selected{% endif %}>Writable</option>
+                              {% else %}
+                              <option value="read" selected>Read only</option>
+                              {% endif %}
+                            </select>
+                          </td>
+                          <td><input name="prov_min" type="number" min="0" max="65535" value="{{ d.min if d.min is defined and d.min is not none else 0 }}" aria-label="Minimum value"></td>
+                          <td><input name="prov_max" type="number" min="0" max="65535" value="{{ d.max if d.max is defined and d.max is not none else 65535 }}" aria-label="Maximum value"></td>
+                        </tr>
+                        {% endfor %}
+                      </tbody>
+                    </table>
+                    {% endif %}
+                    <label class="field">
+                      Notes
+                      <input name="notes" type="text" maxlength="200" placeholder="Install / configuration notes">
+                    </label>
+                    <button class="button button--primary" type="submit">Provision</button>
                   </form>
                 {% elif user.role == 'operator' and r.state == 'provisioned' %}
                   <form method="post" action="{{ url_for('plc_validate', request_id=r.id) }}" style="display:inline;">

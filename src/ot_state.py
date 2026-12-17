@@ -200,6 +200,42 @@ def _valid_port(port):
     return type(port) is int and 1 <= port <= 65535
 
 
+def _register_definitions(definitions):
+    if definitions is None or definitions == "":
+        return []
+    if isinstance(definitions, str):
+        try:
+            definitions = json.loads(definitions)
+        except json.JSONDecodeError:
+            definitions = [
+                {"name": line.split(",", 1)[0].strip(),
+                 "unit": line.split(",", 1)[1].strip() if "," in line else ""}
+                for line in definitions.splitlines() if line.strip()
+            ]
+    if not isinstance(definitions, list):
+        raise Conflict("Register definitions must be a list.")
+    normalized = []
+    for item in definitions:
+        if not isinstance(item, dict):
+            raise Conflict("Each register definition must be an object.")
+        name = str(item.get("name", "")).strip()
+        unit = str(item.get("unit", "")).strip()
+        if not name or len(name) > 64 or len(unit) > 32:
+            raise Conflict("Each register needs a name (up to 64 chars) and unit (up to 32 chars).")
+        writable = bool(item.get("writable"))
+        entry = {"name": name, "unit": unit, "writable": writable}
+        for key in ("default", "min", "max"):
+            value = item.get(key)
+            if value is not None:
+                if type(value) is not int or not 0 <= value <= 65535:
+                    raise Conflict(f"Register {key} must be an integer from 0 to 65535.")
+                entry[key] = value
+        if "min" in entry and "max" in entry and entry["min"] > entry["max"]:
+            raise Conflict("Register minimum cannot exceed maximum.")
+        normalized.append(entry)
+    return normalized
+
+
 def generate_totp_secret(length=16):
     """Generate a random base32-encoded TOTP secret for MFA enrollment."""
     return base64.b32encode(os.urandom(length)).decode("ascii")
@@ -814,9 +850,11 @@ class State:
                 raise Conflict("Writable count must be a non-negative integer.")
             if register_count is not None and writable_count > register_count:
                 raise Conflict("Writable count cannot exceed register count.")
-        if register_definitions is not None:
-            if not isinstance(register_definitions, str):
-                raise Conflict("Register definitions must be text.")
+        defs = _register_definitions(register_definitions)
+        if defs:
+            register_count = len(defs)
+            writable_count = sum(1 for item in defs if item["writable"])
+            register_definitions = json.dumps(defs)
         with self._connection(write=True) as db:
             _require_role(db, actor, "operator")
             now = time.time()
@@ -893,9 +931,9 @@ class State:
         if writable_count is not None:
             if not isinstance(writable_count, int) or writable_count < 0:
                 raise Conflict("Writable count must be a non-negative integer.")
-        if register_definitions is not None:
-            if not isinstance(register_definitions, str):
-                raise Conflict("Register definitions must be text.")
+        defs = _register_definitions(register_definitions)
+        if defs and any(item.get("default") is None for item in defs):
+            raise Conflict("Each register needs a default value before provisioning.")
         with self._connection(write=True) as db:
             _require_role(db, actor, "engineer")
             now = time.time()
@@ -905,14 +943,23 @@ class State:
             ).fetchone()
             if row is None:
                 raise Conflict("PLC request is not approved for provisioning.")
+            if defs:
+                if not row["writable_approved"]:
+                    for item in defs:
+                        item["writable"] = False
+                writable_indexes = [i + 1 for i, item in enumerate(defs) if item["writable"]]
+                writable_address = writable_indexes[0] if writable_indexes else 1
+                writable_count = len(writable_indexes)
+                register_definitions = json.dumps(defs)
             # If writable was not approved at evaluation, force writable_count to 0
             effective_writable = writable_count if row["writable_approved"] else 0
             db.execute(
                 """UPDATE plc_requests SET state = 'provisioned',
                 provisioned_by = ?, provisioned_at = ?, notes = ?,
+                register_count = COALESCE(?, register_count),
                 writable_address = ?, writable_count = ?,
                 register_definitions = ? WHERE id = ?""",
-                (actor, now, notes, writable_address or 1,
+                (actor, now, notes, len(defs) or None, writable_address or 1,
                  effective_writable, register_definitions, request_id),
             )
             _audit(db, "web", "plc_provision", "success", actor, "plc",
@@ -1027,7 +1074,7 @@ class State:
                 """SELECT id, asset_name, ip, zone, label, reason, requested_by,
                 evaluated_by, provisioned_by, validated_by, automated_validated,
                 state, notes, writable_address, writable_count,
-                is_writable, register_definitions,
+                is_writable, register_count, register_definitions,
                 created_at, evaluated_at, provisioned_at, validated_at
                 FROM plc_requests ORDER BY id DESC LIMIT ?""",
                 (max(0, limit),),

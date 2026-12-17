@@ -87,7 +87,7 @@
           </thead>
           <tbody>
             {% for label, unit in selected.points %}
-              <tr{% if writable and loop.index == writable[0] %} class="point--writable"{% endif %}>
+              <tr{% if writable and loop.index in writable %} class="point--writable"{% endif %}>
                 <td class="address mono">{{ loop.index }}</td>
                 <th scope="row">{{ label }}</th>
                 <td><span class="reading mono" data-register>--</span> {% if unit %}<span class="point-unit">{{ unit }}</span>{% endif %}</td>
@@ -155,15 +155,17 @@
       </ol>
 
       {% if user.role == 'operator' and selected and writable %}
-        {% set address, minimum, maximum = writable %}
         <form class="request-form" method="post" action="{{ url_for('new_change') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="asset" value="{{ asset }}">
           <p class="request-target"><strong class="mono">{{ asset }}</strong></p>
           <div class="field">
+            <label for="request-address">Register address</label>
+            <input id="request-address" name="address" type="number" inputmode="numeric" min="1" step="1" required>
+          </div>
+          <div class="field">
             <label for="request-value">Exact register value</label>
-            <input id="request-value" name="value" type="number" inputmode="numeric" min="{{ minimum }}" max="{{ maximum }}" step="1" aria-describedby="value-bounds" required>
-            <small id="value-bounds">Integer, {{ minimum }} to {{ maximum }} inclusive</small>
+            <input id="request-value" name="value" type="number" inputmode="numeric" step="1" required>
           </div>
           <div class="field">
             <label for="request-reason">Reason</label>

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import secrets
@@ -50,8 +51,47 @@ def create_app(root, modbus_port=PORT):
         PERMANENT_SESSION_LIFETIME=timedelta(minutes=30),
         MAX_CONTENT_LENGTH=8192,
         MAX_FORM_MEMORY_SIZE=8192,
-        MAX_FORM_PARTS=12,
+        MAX_FORM_PARTS=200,
     )
+    def parse_defs(text):
+        if not text:
+            return []
+        try:
+            defs = json.loads(text)
+            if not isinstance(defs, list):
+                defs = []
+        except (TypeError, ValueError):
+            defs = [
+                {"name": line.split(",", 1)[0].strip(),
+                 "unit": line.split(",", 1)[1].strip() if "," in line else ""}
+                for line in str(text).splitlines() if line.strip()
+            ]
+        return [d for d in defs if isinstance(d, dict) and d.get("name")]
+
+    def register_plc(row):
+        name = row["asset_name"]
+        defs = parse_defs(row.get("register_definitions"))
+        points = [(d.get("name", "Register"), d.get("unit", "")) for d in defs]
+        defaults = [d.get("default") if type(d.get("default")) is int else 0 for d in defs]
+        writable = {}
+        for index, item in enumerate(defs, start=1):
+            if item.get("writable"):
+                low = item.get("min") if type(item.get("min")) is int else 0
+                high = item.get("max") if type(item.get("max")) is int else 65535
+                writable[index] = (low, high)
+        ASSETS[name] = dict(
+            ip=row["ip"], zone=row["zone"], label=row["label"],
+            readers=("scada", "hmi", "eng"), points=points,
+            simulated=True, defaults=defaults,
+        )
+        if writable:
+            WRITABLE[name] = writable
+        else:
+            WRITABLE.pop(name, None)
+
+    for row in state.get_active_plcs():
+        register_plc(row)
+
     dummy_hash = generate_password_hash(secrets.token_urlsafe(32), method=PASSWORD_METHOD)
     attempts, login_lock = deque(), Lock()
     password_workers = BoundedSemaphore(2)
@@ -239,24 +279,25 @@ def create_app(root, modbus_port=PORT):
         return {name: cfg for name, cfg in ASSETS.items() if cfg["zone"] == "Z3"}
 
     async def read_points(asset):
+        plcs = _plcs()
+        cfg = plcs[asset]
+        if cfg.get("simulated"):
+            values = list(cfg.get("defaults") or [0] * len(cfg["points"]))
+            for address in WRITABLE.get(asset, {}):
+                if 1 <= address <= len(values):
+                    stored = await asyncio.to_thread(state.current_setpoint, asset, address)
+                    if stored is not None:
+                        values[address - 1] = stored
+            return values[:len(cfg["points"])]
         client = modbus_client(asset, "hmi", read_tls, modbus_port)
         try:
             if not await client.connect():
                 raise DeviceUnavailable()
-            plcs = _plcs()
-            count = len(plcs[asset]["points"])
+            count = len(cfg["points"])
             reply = await client.read_holding_registers(1, count=count, device_id=UNIT_ID)
             if reply.isError() or len(reply.registers) != count:
                 raise DeviceUnavailable()
             return reply.registers
-        except (DeviceUnavailable, ModbusException, OSError):
-            # Simulated PLC (provisioned via the lab, no real container):
-            # return plausible register values so the console shows "connected".
-            plcs = _plcs()
-            if asset in plcs and plcs[asset].get("simulated"):
-                import random as _random
-                return [_random.randint(0, 1000) for _ in range(len(plcs[asset]["points"]))]
-            raise DeviceUnavailable()
         finally:
             await client.aclose()
 
@@ -280,11 +321,20 @@ def create_app(root, modbus_port=PORT):
     def new_change():
         who, asset = g.user["username"], request.form.get("asset", "")
         value, reason = request.form.get("value", ""), request.form.get("reason", "").strip()
+        raw_address = request.form.get("address", "").strip()
         try:
-            point = WRITABLE.get(asset)
-            if not point:
+            writable = WRITABLE.get(asset)
+            if not writable:
                 raise Conflict("This asset has no writable point.")
-            address, low, high = point
+            if raw_address:
+                if not (raw_address.isascii() and raw_address.isdecimal()):
+                    raise Conflict("Register address must be a whole number.")
+                address = int(raw_address)
+            else:
+                address = next(iter(writable))
+            if address not in writable:
+                raise Conflict("That register is not writable.")
+            low, high = writable[address]
             if not (1 <= len(value) <= 5 and value.isascii() and value.isdecimal() and low <= int(value) <= high):
                 raise Conflict(f"Enter a whole number between {low} and {high}.")
             if not 8 <= len(reason) <= 120 or not reason.isprintable():
@@ -345,8 +395,8 @@ def create_app(root, modbus_port=PORT):
         who = g.user["username"]
         try:
             change = state.preview_change(change_id, who)
-            point = WRITABLE.get(change["asset"])
-            if not point or change["address"] != point[0] or not point[1] <= change["value"] <= point[2]:
+            point = WRITABLE.get(change["asset"], {}).get(change["address"])
+            if not point or not point[0] <= change["value"] <= point[1]:
                 raise Conflict("The approved point no longer matches conduit policy.")
             if asyncio.run(send_change(change_id, who, change)):
                 flash(f"Change #{change_id} applied. Verify the setpoint in telemetry.", "success")
@@ -407,18 +457,27 @@ def create_app(root, modbus_port=PORT):
             zone = request.form.get("zone", "").strip()
             label = request.form.get("label", "").strip()
             reason = request.form.get("reason", "").strip()
-            try:
-                register_count = int(request.form.get("register_count", "0") or 0)
-                writable_count = int(request.form.get("writable_count", "0") or 0)
-            except ValueError:
-                flash("Register count and writable count must be whole numbers.", "error")
+            names = request.form.getlist("reg_name")
+            units = request.form.getlist("reg_unit")
+            access = request.form.getlist("reg_access")
+            defs = []
+            for index, raw_name in enumerate(names):
+                name = raw_name.strip()
+                unit = units[index].strip() if index < len(units) else ""
+                choice = access[index] if index < len(access) else "read"
+                if not name and not unit:
+                    continue
+                defs.append({"name": name, "unit": unit, "writable": choice == "write"})
+            if not defs:
+                flash("Add at least one register with a name.", "error")
                 return redirect(url_for("plc_requests"))
-            register_definitions = request.form.get("register_definitions", "").strip()
             try:
-                request_id = state.request_plc(who, asset_name, ip, zone, label, reason,
-                                               register_count=register_count,
-                                               writable_count=writable_count,
-                                               register_definitions=register_definitions)
+                request_id = state.request_plc(
+                    who, asset_name, ip, zone, label, reason,
+                    register_count=len(defs),
+                    writable_count=sum(1 for item in defs if item["writable"]),
+                    register_definitions=json.dumps(defs),
+                )
                 flash(f"PLC provisioning request #{request_id} submitted for engineering evaluation.", "success")
             except Conflict as exc:
                 state.audit("web", "plc_request", "denied", who, asset_name, str(exc))
@@ -426,6 +485,8 @@ def create_app(root, modbus_port=PORT):
             return redirect(url_for("plc_requests"))
 
         requests = state.get_plc_requests()
+        for item in requests:
+            item["defs"] = parse_defs(item.get("register_definitions"))
         active_plcs = state.get_active_plcs()
         shutdown_plcs = state.get_shutdown_plcs()
         return render_template("plc_requests.html", requests=requests, active_plcs=active_plcs, shutdown_plcs=shutdown_plcs)
@@ -456,23 +517,40 @@ def create_app(root, modbus_port=PORT):
     def plc_provision(request_id):
         who = g.user["username"]
         notes = request.form.get("notes", "").strip()
-        writable_address = request.form.get("writable_address", "").strip()
-        writable_count = request.form.get("writable_count", "").strip()
-        register_definitions = request.form.get("register_definitions", "").strip()
+        names = request.form.getlist("prov_name")
+        units = request.form.getlist("prov_unit")
+        defaults = request.form.getlist("prov_default")
+        access = request.form.getlist("prov_access")
+        mins = request.form.getlist("prov_min")
+        maxs = request.form.getlist("prov_max")
         try:
-            wa = int(writable_address) if writable_address else None
-            wc = int(writable_count) if writable_count else None
-        except ValueError:
-            flash("Register address and writable count must be whole numbers.", "error")
-            return redirect(url_for("plc_requests"))
-        try:
+            if names:
+                defs = []
+                for index, raw_name in enumerate(names):
+                    unit = units[index].strip() if index < len(units) else ""
+                    default_raw = defaults[index].strip() if index < len(defaults) else ""
+                    choice = access[index] if index < len(access) else "read"
+                    writable = choice == "write"
+                    entry = {
+                        "name": raw_name.strip(), "unit": unit,
+                        "writable": writable,
+                        "default": int(default_raw) if default_raw else None,
+                    }
+                    if writable:
+                        min_raw = mins[index].strip() if index < len(mins) else ""
+                        max_raw = maxs[index].strip() if index < len(maxs) else ""
+                        entry["min"] = int(min_raw) if min_raw else 0
+                        entry["max"] = int(max_raw) if max_raw else 65535
+                    defs.append(entry)
+                register_definitions = json.dumps(defs)
+            else:
+                register_definitions = request.form.get("register_definitions", "").strip()
             state.provision_plc(request_id, who, notes,
-                                writable_address=wa, writable_count=wc,
                                 register_definitions=register_definitions)
             flash(f"PLC request #{request_id} provisioned by engineering.", "success")
-        except Conflict as exc:
+        except (ValueError, Conflict) as exc:
             state.audit("web", "plc_provision", "denied", who, str(request_id), str(exc))
-            flash(str(exc), "error")
+            flash(str(exc) if isinstance(exc, Conflict) else "Register defaults and bounds must be whole numbers.", "error")
         return redirect(url_for("plc_requests"))
 
     @app.post("/plc-requests/<int:request_id>/validate")
@@ -497,29 +575,8 @@ def create_app(root, modbus_port=PORT):
             # Register the new PLC in the running system so it appears
             # in the process-control console and can be polled.
             if row and row["state"] == "active":
-                readers = ("scada", "hmi", "eng")
-                # Build points from register definitions (name, unit pairs)
-                points = []
-                try:
-                    import json as _json
-                    defs = _json.loads(row.get("register_definitions") or "[]")
-                except Exception:
-                    defs = []
-                for d in defs:
-                    points.append((d.get("name", "Register"), d.get("unit", "units")))
-                if row.get("writable_count") and row.get("writable_count") > 0:
-                    WRITABLE[row["asset_name"]] = (
-                        row.get("writable_address") or 1,
-                        row.get("writable_count") or 1,
-                    )
-                ASSETS[row["asset_name"]] = dict(
-                    ip=row["ip"], zone=row["zone"], label=row["label"],
-                    readers=readers, points=points,
-                    simulated=True,  # no real container; telemetry is simulated
-                )
-                flash(f"PLC request #{request_id} activated and taking control.", "success")
-            else:
-                flash(f"PLC request #{request_id} activated and taking control.", "success")
+                register_plc(row)
+            flash(f"PLC request #{request_id} activated and taking control.", "success")
         except Conflict as exc:
             state.audit("web", "plc_activate", "denied", who, str(request_id), str(exc))
             flash(str(exc), "error")
@@ -554,25 +611,7 @@ def create_app(root, modbus_port=PORT):
             # in the process-control console again.
             req = state.get_plc_request(request_id)
             if req and req["state"] == "active":
-                readers = ("scada", "hmi", "eng")
-                points = []
-                try:
-                    import json as _json
-                    defs = _json.loads(req.get("register_definitions") or "[]")
-                except Exception:
-                    defs = []
-                for d in defs:
-                    points.append((d.get("name", "Register"), d.get("unit", "units")))
-                if req.get("writable_count") and req.get("writable_count") > 0:
-                    WRITABLE[req["asset_name"]] = (
-                        req.get("writable_address") or 1,
-                        req.get("writable_count") or 1,
-                    )
-                ASSETS[req["asset_name"]] = dict(
-                    ip=req["ip"], zone=req["zone"], label=req["label"],
-                    readers=readers, points=points,
-                    simulated=True,
-                )
+                register_plc(req)
                 flash(f"PLC request #{request_id} enabled and back in service.", "success")
             else:
                 flash(f"PLC request #{request_id} enabled.", "success")

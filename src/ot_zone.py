@@ -95,8 +95,7 @@ def regs(asset):
 def make_action(asset, state):
     async def action(fc, start, address, count, current_registers, set_values):
         values = regs(asset)
-        if asset in WRITABLE:
-            register = WRITABLE[asset][0]
+        for register in WRITABLE.get(asset, {}):
             if address <= register < address + count:
                 stored = await asyncio.to_thread(state.current_setpoint, asset, register)
                 if stored is not None:
@@ -127,8 +126,8 @@ ASSETS = {
                    points=(("Trip status", "0/1"), ("Gas alarm", "0/1"), ("Separator pressure", "psi"))),
 }
 
-# One writable wire address and inclusive lab bounds per asset. All other points are read-only.
-WRITABLE = {"PLC-01": (4, 200, 280), "PLC-02": (3, 20, 90)}
+# Writable wire addresses and inclusive lab bounds per asset. All other points are read-only.
+WRITABLE = {"PLC-01": {4: (200, 280)}, "PLC-02": {3: (20, 90)}}
 
 
 class ZonedHandler(ServerRequestHandler):
@@ -211,10 +210,11 @@ class ZonedHandler(ServerRequestHandler):
         if self.identity != "hmi-control" or not writable:
             await self.deny(pdu, "Write conduit denied for this workload/asset")
             return
-        address, minimum, maximum = writable
-        if pdu.address != address:
+        if pdu.address not in writable:
             await self.deny(pdu, "Read-only point", ExcCodes.ILLEGAL_ADDRESS)
             return
+        address = pdu.address
+        minimum, maximum = writable[address]
         if len(pdu.registers) != 1 or not minimum <= pdu.registers[0] <= maximum:
             await self.deny(pdu, "Value is outside engineering bounds", ExcCodes.ILLEGAL_VALUE)
             return

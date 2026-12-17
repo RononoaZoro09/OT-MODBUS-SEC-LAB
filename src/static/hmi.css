@@ -531,10 +531,22 @@ table { width: 100%; border-collapse: collapse; }
 /* ---------- Request form ---------- */
 .request-form {
   display: grid;
-  grid-template-columns: minmax(10.5rem, 1fr) minmax(14rem, 2fr) auto;
+  grid-template-columns: minmax(6rem, 0.6fr) minmax(10.5rem, 1fr) minmax(14rem, 2fr) auto;
   gap: 0.8rem 1rem;
   margin-top: 0.95rem;
 }
+
+.register-rows { display: grid; gap: 0.4rem; margin: 0.35rem 0; }
+.register-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 0.35rem; }
+.register-row input, .register-row select { width: 100%; }
+.register-summary { margin: 0; padding-left: 1rem; }
+.register-summary li { margin-bottom: 0.2rem; }
+.request-actions { display: grid; gap: 0.35rem; min-width: 12rem; }
+.request-action-buttons { display: flex; gap: 0.35rem; }
+.provision-form { display: grid; gap: 0.5rem; min-width: 24rem; }
+.provision-registers { font-size: 0.78rem; }
+.provision-registers :is(th, td) { padding: 0.25rem 0.2rem; }
+.provision-registers input, .provision-registers select { width: 100%; min-width: 3.5rem; }
 
 .request-target {
   grid-column: 1 / -1;

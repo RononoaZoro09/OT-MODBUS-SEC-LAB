@@ -27,8 +27,10 @@ def main():
         for name, cfg in ASSETS.items():
             write = "none"
             if name in WRITABLE:
-                addr, low, high = WRITABLE[name]
-                write = f"approved FC06 at {addr} [{low}..{high}]"
+                write = ", ".join(
+                    f"approved FC06 at {addr} [{low}..{high}]"
+                    for addr, (low, high) in WRITABLE[name].items()
+                )
             print(f"{name:8} {cfg['ip']:12} {cfg['zone']}  "
                   f"FC03={','.join(cfg['readers'])} write={write}")
         return
