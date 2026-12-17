@@ -240,7 +240,7 @@ class State:
         info = self._path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise PermissionError("The state database must be a private, owner-owned file.")
-        with self._connection() as db:
+        with self._connection(write=True) as db:
             if (db.execute("PRAGMA user_version").fetchone()[0] != 1
                     or db.execute("PRAGMA journal_mode").fetchone()[0] != "wal"):
                 raise sqlite3.DatabaseError("The OT state database is not initialized.")
